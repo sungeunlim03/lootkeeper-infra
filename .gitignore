@@ -1,0 +1,56 @@
+# ===== Terraform: state·실제 값은 커밋하지 않는다 =====
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+*.tfplan
+tfplan*
+# .terraform.lock.hcl 은 커밋한다 (provider 버전 고정·재현성)
+
+# ===== 쿠버네티스·클라우드 자격 증명 =====
+kubeconfig*
+*.kubeconfig
+.kube/
+*-kubeconfig.yaml
+
+# ===== 키·시크릿 =====
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+*secret*.yaml
+!*secret*.example.yaml
+secrets/
+
+# ===== 앱·빌드 산출물 =====
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+dist/
+build/
+*.tar
+
+# ===== 부하 테스트 원본 결과 (요약본만 커밋) =====
+tests/load/results/raw/
+
+# ===== OS·편집기 =====
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
