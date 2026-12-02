@@ -1,0 +1,36 @@
+# 2단계: 클러스터 밖 VM (설계 문서 3장·10장)
+#   db-1, db-2 : PostgreSQL (Medium). 복제 설정은 config/ 의 스크립트로 한다
+#   lb         : Nginx (Small). 워커 NodePort 로 분산
+#   k6         : 모의 결제사·부하 발생기 (Small)
+# Terraform 은 VM 생성까지만 맡고, 서버 안 설정은 스크립트로 한다(프로비저닝과 구성 관리 분리).
+
+locals {
+  ssh_public_key = trimspace(file(pathexpand(var.ssh_public_key_path)))
+
+  vms = {
+    "db-1" = { offering = data.cloudstack_service_offering.medium.id, packages = ["postgresql", "postgresql-contrib", "ufw"] }
+    "db-2" = { offering = data.cloudstack_service_offering.medium.id, packages = ["postgresql", "postgresql-contrib", "ufw"] }
+    "lb"   = { offering = data.cloudstack_service_offering.small.id, packages = ["nginx", "ufw"] }
+    "k6"   = { offering = data.cloudstack_service_offering.small.id, packages = ["python3-venv", "ufw"] }
+  }
+}
+
+resource "cloudstack_instance" "vm" {
+  for_each = local.vms
+
+  name             = "lk-${var.name_prefix}-${each.key}"
+  display_name     = "lk-${var.name_prefix}-${each.key}"
+  service_offering = each.value.offering
+  network_id       = var.shared_network_id
+  template         = data.cloudstack_template.ubuntu.id
+  zone             = data.cloudstack_zone.dku.name
+  root_disk_size   = var.vm_root_disk_gb
+  keypair          = cloudstack_ssh_keypair.main.name
+  expunge          = true # 삭제 시 볼륨까지 지워 한도를 돌려받는다
+
+  user_data = templatefile("${path.module}/templates/vm-cloud-init.tftpl", {
+    role           = each.key
+    packages       = each.value.packages
+    ssh_public_key = local.ssh_public_key
+  })
+}

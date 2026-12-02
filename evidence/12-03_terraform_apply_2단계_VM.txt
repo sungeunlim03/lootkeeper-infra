@@ -1,0 +1,34 @@
+# [실행 로그 요약본] 12/3 03:3x KST  terraform apply (2단계: VM 4대 db-1, db-2, lb, k6)
+# 실행 위치: 사용자 PC (macOS, Terraform v1.17.3, cloudstack provider v0.5.0), VPN 연결 상태
+# 절차: fmt -check(통과) → validate(통과) → plan -out=tfplan → "Plan: 4 to add, 0 to change, 0 to destroy" 확인(기존 클러스터 변경 없음) → time terraform apply tfplan
+# 반복되는 'Still creating...' 줄은 생략. 내부 IP는 <..._IP>로 가림.
+
+cloudstack_instance.vm["k6"]: Creation complete after 29s
+cloudstack_instance.vm["lb"]: Creation complete after 37s
+cloudstack_instance.vm["db-2"]: Creation complete after 57s
+cloudstack_instance.vm["db-1"]: Creation complete after 1m7s
+
+Apply complete! Resources: 4 added, 0 changed, 0 destroyed.
+
+vm_ips = {
+  "db-1" = "<DB1_IP>"
+  "db-2" = "<DB2_IP>"
+  "k6"   = "<K6_IP>"
+  "lb"   = "<LB_IP>"
+}
+terraform apply tfplan  ... 1:07.90 total
+
+# 확인 1: SSH 키 접속 + cloud-init 완료 + 패키지 설치 (db-1)
+$ ssh ubuntu@<DB1_IP> "cloud-init status --wait; cat /etc/lootkeeper-role; psql --version"
+status: done
+db-1
+psql (PostgreSQL) 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
+
+# 확인 2: 비밀번호 로그인 차단 (db-1)
+$ ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password ubuntu@<DB1_IP>
+ubuntu@<DB1_IP>: Permission denied (publickey).
+
+# 결론 (이번에 직접 확인한 범위)
+# - VM 4대 생성 1분 8초, 기존 클러스터는 변경 없음(plan 0 to change)
+# - cloudstack_instance 리소스는 ip_address를 출력함 → VM IP는 Terraform output으로 얻을 수 있음
+# - db-1: 키 접속 가능, 비밀번호 로그인 거부, PostgreSQL 16.15 설치 확인 (나머지 VM은 별도 확인)

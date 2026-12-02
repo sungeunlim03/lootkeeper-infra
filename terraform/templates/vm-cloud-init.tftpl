@@ -1,0 +1,17 @@
+#cloud-config
+# 역할: ${role}
+# 비밀번호 로그인은 끄고 SSH 키로만 접속한다 (설계 9장). 방화벽(ufw)은 접속 경로를 확인한 뒤 스크립트로 켠다.
+ssh_pwauth: false
+disable_root: true
+ssh_authorized_keys:
+  - ${ssh_public_key}
+package_update: true
+packages:
+%{ for p in packages ~}
+  - ${p}
+%{ endfor ~}
+write_files:
+  - path: /etc/lootkeeper-role
+    permissions: '0644'
+    content: |
+      ${role}

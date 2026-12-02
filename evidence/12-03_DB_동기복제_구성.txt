@@ -1,0 +1,52 @@
+# [실행 로그 원문, IP만 가림] 12/3 03:4x KST  DB 동기 복제·계정 구성
+# 실행: 사용자 PC에서 bash config/db/setup-db.sh <DB1_IP> <DB2_IP> "<WORKER1_IP> <WORKER2_IP> <WORKER3_IP>"
+# 비밀번호는 secrets/db.env 에만 있고(Git 무시 대상) 출력되지 않음
+
+== 0. 비밀번호 준비 (secrets/db.env)
+새로 만듦: secrets/db.env (권한 600)
+확인: secrets/db.env 는 Git 무시 대상
+
+== 1. 접속 확인
+db-1
+db-2
+
+== 2. db-1(primary) 설정: 접속 허용·WAL 보존, pg_hba
+
+== 3. db-1: 계정·DB·스키마·권한
+
+== 4. db-2(standby): db-1 에서 새로 복제
+
+== 5. 복제 연결 대기
+streaming (1회 확인)
+
+== 6. db-1: 동기 복제 켜기
+
+== 7. 확인
+[db-1] 복제 상태 (sync 이어야 함)
+ application_name |   state   | sync_state
+------------------+-----------+------------
+ db2              | streaming | sync
+(1 row)
+
+[db-2] standby 여부 (t 이어야 함) 와 복제된 테이블
+t
+public|events|table|postgres
+public|grants|table|postgres
+public|inventory|table|postgres
+[접근 제한] 허용되지 않은 곳(db-2)에서 앱 계정으로 db-1 접속 → 거부되어야 함
+psql: error: connection to server at "<DB1_IP>", port 5432 failed: FATAL:  no pg_hba.conf entry for host "<DB2_IP>", user "lk_status", database "lootkeeper", SSL encryption
+
+완료. 비밀번호는 secrets/db.env 에만 있다 (화면에 출력하지 않음).
+
+# 같은 시각 추가 확인 (db-2)
+# - 생성 직후 몇 분간 SSH 22번이 Connection refused → 이후 열림. Terraform 완료와 서비스 준비 사이에 시간차가 있음
+# - 키 접속 성공, cloud-init done, 비밀번호 로그인은 Permission denied (publickey)
+# (lb, k6 도 같은 방법으로 키 접속·비밀번호 거부 확인)
+
+# 결론 (이번에 직접 확인한 범위)
+# - db-1 → db-2 스트리밍 복제가 sync 상태 (동기 복제 동작)
+# - 스키마가 standby 에 복제됨, db-2 는 recovery(standby) 상태
+# - pg_hba 출발지 IP 제한 동작: 허용 목록 밖에서 앱 계정 접속 거부
+# - 거부 메시지의 "SSL encryption"은 그 접속 시도가 TLS를 썼다는 뜻일 뿐. 규칙이 host(hostssl 아님)라 암호화 강제·인증서 검증은 미확인
+# - 아직 확인 안 함: 워커 노드(앱 Pod)에서의 실제 접속, 앱 계정별 허용·금지 작업, 방화벽(ufw), TLS 강제, 전환(승격) 절차
+# - 마지막 확인은 사람이 출력을 보고 판정함(스크립트가 자동으로 실패 판정하지 않음)

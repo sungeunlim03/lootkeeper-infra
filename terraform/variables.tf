@@ -85,3 +85,16 @@ variable "node_root_disk_gb" {
   type        = number
   default     = 20
 }
+
+# ----- 클러스터 밖 VM -----
+variable "vm_template_name" {
+  description = "VM 템플릿 이름 (featured). Ubuntu 24.04 → PostgreSQL 16"
+  type        = string
+  default     = "Ubuntu_24.04"
+}
+
+variable "vm_root_disk_gb" {
+  description = "VM 루트 디스크(GB). 수업 자료: 템플릿 크기(20GB)와 다르면 plan 이 매번 교체를 보여 준다"
+  type        = number
+  default     = 20
+}

@@ -75,7 +75,7 @@ flowchart LR
 | item-server | K8s Deployment (ns: game) | 게임사 지급 서버(모의). 중복 확인 기록과 인벤토리 지급을 **한 트랜잭션**으로 처리 | [검증·로컬] T2~T4 |
 | status-api | K8s Deployment | 결제별 상태, 전체 현황(JSON). item-server에 의존하지 않음. **게이머용 웹 화면은 미작성** | [실행·로컬] T1 (지급 서버 중단 중 "지급 대기" 응답) |
 | Redis | K8s | status-api 조회 캐시 (TTL 수 초). 없거나 죽으면 DB 직접 조회 | 미작성 |
-| PostgreSQL | VM 2대 | `lootkeeper` DB(이벤트·대기열), `gamedb`(지급 기록). 동기 스트리밍 복제 | 미작성 |
+| PostgreSQL | VM 2대 | `lootkeeper` DB(이벤트·대기열), `gamedb`(지급 기록). 동기 스트리밍 복제. 앱별 계정·최소 권한, pg_hba 출발지 IP 제한 (`config/db/setup-db.sh`, 초기 구축 전용) | [실행·클라우드] 동기 복제 sync, 허용 밖 접속 거부 확인. 앱 Pod 접속·계정별 권한·TLS 강제는 미확인 |
 | 모의 결제사 | k6 VM / 스크립트 | 서명된 웹훅 발송. **2xx를 받을 때까지 자기 발송 기록을 보관하고 재시도** | [실행·로컬] |
 | 대조 스크립트 | 스크립트 | 결제사 발송 기록 ↔ events ↔ grants를 결제 ID별 사용자·상품·수량으로 대조 | [실행·로컬] |
 | lb, 모니터링, k6 VM | VM / K8s | v0.1과 동일 | 미작성 |
@@ -274,7 +274,12 @@ v0.1의 "30,000건을 100건/초로 5분" 계산은 (1) 1분 피크를 10분 내
 - [x] StorageClass: **없음** → 클러스터 안 DB(StatefulSet)는 영구 볼륨을 자동으로 받을 수 없음. DB는 VM 배치 유지 (8-3)
 - [ ] 노드 IP를 Terraform으로 얻는 방법: 이번 `cloudstack_kubernetes_cluster` 리소스의 `ip_address` 값은 null이었다. 현재는 `kubectl get nodes -o wide`로 확인해 lb 업스트림·DB 방화벽 변수에 입력한다. 가상머신 data source(`cloudstack_instance`) 조회는 2단계에서 시험
 - [x] 노드 루트 디스크: 설정값 20GB, 컨트롤 노드 1대의 루트 파일시스템 실측 20GB 중 4.1GB 사용. 설정상 노드 4대 합계는 80GB로 예상하며, 계정 전체 스토리지 사용량은 콘솔에서 따로 확인한다
-- [ ] VM 고정 IP 지정 (2단계 VM 생성 때 확인)
+- [x] 2단계 VM 4대(db-1, db-2, lb, k6) 생성: **[실행·클라우드]** 1분 8초, 기존 클러스터 변경 없음. VM IP는 `cloudstack_instance`의 output으로 얻을 수 있음 (`evidence/12-03_terraform_apply_2단계_VM.txt`)
+- [x] SSH 비밀번호 로그인 차단: **[검증·클라우드]** db-1에서 비밀번호 방식 접속이 `Permission denied (publickey)`로 거부됨 (나머지 VM은 별도 확인)
+- [x] DB 동기 복제·계정 구성: **[실행·클라우드]** `db2 | streaming | sync`, standby에 스키마 복제, 허용 목록 밖 앱 계정 접속 거부 (`evidence/12-03_DB_동기복제_구성.txt`)
+- [ ] DB 설정 스크립트 보완 (다음 단계): 역할 확인 후 명시적 옵션이 있을 때만 standby 재구축, 상태 확인용 읽기 전용 스크립트 분리, 확인 항목 자동 판정(다르면 실패 종료), `hostssl`로 TLS 강제 검토
+- [x] VM 생성 완료와 서비스 준비 사이 시간차: db-2는 Terraform 완료 후 몇 분간 SSH가 거부됨 → 재현성 측정은 "서비스 준비 완료"까지 잰다
+- [ ] VM 고정 IP 지정: 시험하지 않음. 현재는 output으로 받은 IP를 다음 설정 단계에 넘긴다. destroy → apply 후 IP가 바뀌는지 재현성 측정 때 확인
 - [ ] (4시간 제한) 격리망 + 가상 라우터 LB 후보 5개 항목
 
 ## 13. 로컬 검증 결과 (12/2)
