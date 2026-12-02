@@ -1,0 +1,23 @@
+# [실행 로그 요약본] 12/3 03:1x KST  terraform apply (1단계: SSH 키 + CKS 클러스터 control 1 + worker 3)
+# 실행 위치: 사용자 PC (macOS, Terraform v1.17.3, cloudstack provider v0.5.0), VPN 연결 상태
+# 절차: terraform init → fmt -check(통과) → validate(통과) → plan -out=tfplan(2 to add) → time terraform apply tfplan
+# 반복되는 'Still creating...' 줄은 생략(...), plan의 공개키 출력은 싣지 않음
+
+cloudstack_ssh_keypair.main: Creating...
+cloudstack_ssh_keypair.main: Creation complete after 1s [id=lk-32233761]
+cloudstack_kubernetes_cluster.main: Creating...
+cloudstack_kubernetes_cluster.main: Still creating... [00m10s elapsed]
+...
+cloudstack_kubernetes_cluster.main: Still creating... [04m00s elapsed]
+cloudstack_kubernetes_cluster.main: Creation complete after 4m2s [id=04de576c-e245-4ad7-9ab1-b0cd50dd4fe7]
+
+Apply complete! Resources: 2 added, 0 changed, 0 destroyed.
+
+Outputs:
+
+cluster_name = "lk-32233761"
+cluster_state = "Running"
+
+terraform apply tfplan  0.20s user 0.39s system 0% cpu 4:03.63 total
+
+# 측정값: 최초 생성 소요 4분 3.6초 (클러스터 4분 2초). destroy 후 재생성 시간 비교 기준.

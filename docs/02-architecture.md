@@ -265,10 +265,16 @@ lb가 죽으면 **신규 접수는 중단된다.** 유실 여부는 결제사의
 
 v0.1의 "30,000건을 100건/초로 5분" 계산은 (1) 1분 피크를 10분 내내 지속된다고 가정했고 (2) 복구 후 신규 유입을 빼먹은 오류였다.
 
-## 12. 12/4 확인 목록
-- [ ] CKS control 1 + worker 3 생성, StorageClass 유무
-- [ ] VM 고정 IP 지정, 노드 IP를 Terraform 출력으로 얻는 방법
-- [ ] VM 기본 디스크 크기 → 10장 디스크 계산 확정
+## 12. 클라우드 환경 확인 (12/3)
+증거(실행 로그 요약본): `evidence/12-03_terraform_apply_1단계_클러스터.txt`, `evidence/12-03_클러스터_확인.txt`
+
+> 확인 범위: 클러스터 생성·접속·노드 준비 상태까지. 앱의 클라우드 동작, 장애 대응, 정적 분석, destroy → apply 재현성은 아직 검증하지 않았다.
+
+- [x] CKS control 1 + worker 3 생성: **[실행·클라우드]** Terraform apply 4분 3.6초, 4노드 Ready (Kubernetes v1.32.5, Debian 11, containerd 1.7.18)
+- [x] StorageClass: **없음** → 클러스터 안 DB(StatefulSet)는 영구 볼륨을 자동으로 받을 수 없음. DB는 VM 배치 유지 (8-3)
+- [ ] 노드 IP를 Terraform으로 얻는 방법: 이번 `cloudstack_kubernetes_cluster` 리소스의 `ip_address` 값은 null이었다. 현재는 `kubectl get nodes -o wide`로 확인해 lb 업스트림·DB 방화벽 변수에 입력한다. 가상머신 data source(`cloudstack_instance`) 조회는 2단계에서 시험
+- [x] 노드 루트 디스크: 설정값 20GB, 컨트롤 노드 1대의 루트 파일시스템 실측 20GB 중 4.1GB 사용. 설정상 노드 4대 합계는 80GB로 예상하며, 계정 전체 스토리지 사용량은 콘솔에서 따로 확인한다
+- [ ] VM 고정 IP 지정 (2단계 VM 생성 때 확인)
 - [ ] (4시간 제한) 격리망 + 가상 라우터 LB 후보 5개 항목
 
 ## 13. 로컬 검증 결과 (12/2)

@@ -1,0 +1,26 @@
+# [실행 로그 요약본] 12/3 03:2x KST  클러스터 생성 직후 확인 (컨트롤 노드에서 실행, VPN 연결 상태)
+# 원본 터미널 출력에서 일부 열(EXTERNAL-IP, KERNEL-VERSION)을 생략하고 내부 IP를 <..._IP>로 가림.
+
+$ kubectl get nodes -o wide
+NAME                              STATUS   ROLES           AGE     VERSION   INTERNAL-IP   OS-IMAGE                         CONTAINER-RUNTIME
+lk-32233761-control-1a237f56e84   Ready    control-plane   4m37s   v1.32.5   <CONTROL_IP>    Debian GNU/Linux 11 (bullseye)   containerd://1.7.18
+lk-32233761-node-1a237f5d87d      Ready    <none>          4m25s   v1.32.5   <WORKER_1_IP>    Debian GNU/Linux 11 (bullseye)   containerd://1.7.18
+lk-32233761-node-1a237f633e8      Ready    <none>          4m26s   v1.32.5   <WORKER_2_IP>    Debian GNU/Linux 11 (bullseye)   containerd://1.7.18
+lk-32233761-node-1a237f699ed      Ready    <none>          4m25s   v1.32.5   <WORKER_3_IP>    Debian GNU/Linux 11 (bullseye)   containerd://1.7.18
+
+$ kubectl get storageclass
+No resources found
+
+$ df -h /
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda6        20G  4.1G   15G  22% /
+
+$ terraform state show cloudstack_kubernetes_cluster.main | grep ip_address   (사용자 PC)
+    ip_address          = null
+
+# 결론 (이번에 직접 확인한 범위)
+# - control 1 + worker 3 모두 Ready
+# - StorageClass 없음 → 클러스터 안에서 영구 볼륨을 자동으로 받을 수 없음 → DB는 VM에 두는 설계(8-3) 유지
+# - 컨트롤 노드 1대의 루트 파일시스템: 20GB 중 4.1GB 사용 (워커·전체 할당량은 별도 확인 필요)
+# - 이번 cloudstack_kubernetes_cluster 리소스의 ip_address 값은 null → 현재는 kubectl로 노드 IP를 확인해 변수로 넣는다
+#   (가상머신 data source로 조회하는 방법은 2단계에서 시험)
