@@ -1,0 +1,20 @@
+{
+  "ledger_events": 140,
+  "acked_by_receiver": 140,
+  "not_acked": 0,
+  "stored_events": 140,
+  "acked_but_missing_in_events": [],
+  "event_field_mismatch": [],
+  "delivered": 140,
+  "not_delivered": [],
+  "granted": 140,
+  "acked_but_not_granted": [],
+  "grant_field_mismatch": [],
+  "status_counts": {
+    "delivered": 140
+  },
+  "max_attempts": 4,
+  "events_with_retries": 100,
+  "inventory_mismatch": [],
+  "ok": true
+}

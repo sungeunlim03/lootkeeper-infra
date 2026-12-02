@@ -1,0 +1,298 @@
+# 02. 인프라 설계 (v0.2)
+
+> 상태 표시: **[작성]** 문서·코드만 있음 · **[실행]** 실제로 돌려 동작 확인 · **[검증]** 장애를 주입해 대응까지 확인.
+> 로컬 검증과 클라우드 검증은 따로 표시한다. 구성도와 실제 Terraform·매니페스트가 다르면 이 문서를 먼저 고친다.
+
+## 변경 이력
+| 버전 | 내용 |
+|---|---|
+| v0.1 | 최초 구성도, SPOF, 대안 비교 |
+| v0.2 | 설계 검토 반영: DB 전환 절차, 임대 방식 작업 확보, 재시도 책임 구분, 상태 조회 경로를 primary로 단순화, 부하 시나리오 재계산, 단정 표현 수정 |
+| v0.2.1 | 로컬 실패 테스트 결과 반영 (13장), 동기 복제 대기 감지 항목 추가 |
+| v0.2.2 | 검토 반영: dispatcher 처리 중 DB 오류 처리, T5를 '장애 전 접수분 보존' 검증으로 변경, T6·T7 추가, 동기 복제 대기 결론의 범위를 좁힘 |
+
+## 1. 환경 제약 (Solid Cloud)
+
+| 제약 | 설계에 주는 영향 |
+|---|---|
+| 쿠버네티스(CKS)는 기본 Shared Network(10.0.x.x)에만 생성 (격리망은 MTU 문제로 생성이 멈춤) | 클러스터와 DB는 Shared Network에 둔다 |
+| Shared Network에서는 임의 VIP(Keepalived)를 쓸 수 없음 (스푸핑 방지) | **VIP 방식**의 진입점 이중화는 불가. 다른 방식은 8-1의 확인 후보 |
+| `type: LoadBalancer` 미지원 | 외부 노출은 NodePort + 앞단 Nginx |
+| Shared Network는 VM 사이 방화벽 격리가 없음 | 호스트 방화벽(ufw)과 NetworkPolicy로 직접 분리하고, 허용·차단을 시험으로 확인 |
+| 계정 한도 16 vCPU / 32GiB / 인스턴스 16 / 주 스토리지 240GiB | 10장 자원 계산 |
+
+## 2. 전체 구성도
+
+```mermaid
+flowchart LR
+    subgraph EXT["외부 (VPN 10.0.0.0/16)"]
+        PAY["모의 결제사 (k6 VM)<br/>발송 기록 보관 + 재시도"]
+        USER["게이머 브라우저"]
+    end
+
+    subgraph SN["Solid Cloud Shared Network"]
+        LB["lb VM · Nginx<br/>노드 헬스체크·분산"]
+
+        subgraph K8S["CKS 클러스터 (control 1 + worker 3)"]
+            subgraph NS1["ns: lootkeeper"]
+                RCV["receiver<br/>서명 검증 → 커밋 후 2xx"]
+                DSP["dispatcher<br/>임대 방식 작업 확보"]
+                STA["status-api<br/>지급 상태 조회"]
+                RDS[("Redis<br/>조회 캐시")]
+            end
+            subgraph NS2["ns: game (고객사 역할)"]
+                ITM["item-server<br/>중복 확인 + 지급을 한 트랜잭션"]
+            end
+            MON["monitoring<br/>Prometheus · Grafana"]
+        end
+
+        DB1[("db-1 VM<br/>PostgreSQL primary")]
+        DB2[("db-2 VM<br/>PostgreSQL standby")]
+    end
+
+    PAY -->|"POST /webhooks"| LB
+    USER -->|"GET /status"| LB
+    LB --> RCV
+    LB --> STA
+    RCV -->|"INSERT + COMMIT"| DB1
+    DSP -->|"짧은 트랜잭션: 확보 / 결과 기록"| DB1
+    DSP -->|"POST /grants"| ITM
+    ITM -->|"gamedb"| DB1
+    STA --> RDS
+    STA -->|"캐시 미스"| DB1
+    DB1 -.->|"동기 스트리밍 복제"| DB2
+```
+
+- 앱은 DB 주소를 `host=db-1,db-2 target_session_attrs=read-write`로 받는다. 지금은 db-1이 primary라 모든 앱이 db-1에 붙는다(6장).
+- v0.1에서는 status-api가 standby를 읽었지만, standby 장애와 캐시 만료가 겹치면 조회할 곳이 없어 **primary 조회로 단순화**했다. standby 읽기는 성능상 필요할 때 다시 검토한다(동기 복제여도 standby에서 바로 조회되는 시점은 `remote_apply`가 아니면 보장되지 않음).
+
+## 3. 구성 요소
+
+| 구성 요소 | 위치 | 하는 일 | 상태 |
+|---|---|---|---|
+| receiver | K8s Deployment, HPA | HMAC 서명 검증 → `events` INSERT → 커밋 후 2xx. 같은 결제 ID 재전송은 저장 없이 2xx, 같은 ID에 다른 내용은 409 | [검증·로컬] T1~T5 |
+| dispatcher | K8s Deployment | 5장 임대 방식으로 이벤트 확보 → 지급 요청 → 결과 기록. 이벤트별 오류는 기록만 하고 임대 만료 후 재처리 | [검증·로컬] T1, T3, T4, T6 |
+| item-server | K8s Deployment (ns: game) | 게임사 지급 서버(모의). 중복 확인 기록과 인벤토리 지급을 **한 트랜잭션**으로 처리 | [검증·로컬] T2~T4 |
+| status-api | K8s Deployment | 결제별 상태, 전체 현황(JSON). item-server에 의존하지 않음. **게이머용 웹 화면은 미작성** | [실행·로컬] T1 (지급 서버 중단 중 "지급 대기" 응답) |
+| Redis | K8s | status-api 조회 캐시 (TTL 수 초). 없거나 죽으면 DB 직접 조회 | 미작성 |
+| PostgreSQL | VM 2대 | `lootkeeper` DB(이벤트·대기열), `gamedb`(지급 기록). 동기 스트리밍 복제 | 미작성 |
+| 모의 결제사 | k6 VM / 스크립트 | 서명된 웹훅 발송. **2xx를 받을 때까지 자기 발송 기록을 보관하고 재시도** | [실행·로컬] |
+| 대조 스크립트 | 스크립트 | 결제사 발송 기록 ↔ events ↔ grants를 결제 ID별 사용자·상품·수량으로 대조 | [실행·로컬] |
+| lb, 모니터링, k6 VM | VM / K8s | v0.1과 동일 | 미작성 |
+
+## 4. 요청 처리 흐름
+
+```mermaid
+sequenceDiagram
+    participant P as 모의 결제사
+    participant R as receiver
+    participant D as PostgreSQL
+    participant W as dispatcher
+    participant I as item-server
+
+    P->>R: POST /webhooks (서명)
+    R->>D: INSERT (event_id 충돌 시 내용 비교)
+    D-->>R: COMMIT
+    R-->>P: 200
+    Note over P,R: 2xx를 못 받으면 결제사가 자기 기록으로 재시도
+
+    W->>D: [짧은 트랜잭션] 대기·임대 만료 이벤트 확보,<br/>lease_owner=새 토큰, lease_until=now+30s
+    D-->>W: 확보한 이벤트 목록
+    W->>I: POST /grants (event_id, 사용자, 상품, 수량)
+    alt 200 (지급 또는 이미 지급)
+        W->>D: delivered 기록 (WHERE lease_owner = 내 토큰)
+    else 실패·시간 초과
+        W->>D: pending + 다음 시도 시각 (WHERE lease_owner = 내 토큰)
+    end
+    Note over W,D: 토큰이 바뀌었으면 0건 갱신 → 늦게 돌아온 작업자는 아무것도 덮어쓰지 못함
+```
+
+## 5. 처리 규칙
+
+### 5-1. 접수 (receiver)
+1. 서명 검증 실패 → 401, 저장하지 않음.
+2. `INSERT ... ON CONFLICT (event_id) DO NOTHING` 후 **커밋이 끝나야** 200.
+3. 충돌(이미 있음)이면 저장된 내용과 비교: 같으면 200(재전송), 다르면 409.
+4. DB 오류·연결 끊김 → 503. 커밋 결과를 모르는 경우도 503으로 응답하고, 결제사가 재시도하면 3번 규칙 때문에 중복 저장되지 않는다.
+
+### 5-2. 작업 확보 (dispatcher, 임대 방식)
+- 확보 대상: `status='pending' AND next_attempt_at <= now()` 또는 `status='in_flight' AND lease_until < now()` (임대 만료).
+- 확보는 `FOR UPDATE SKIP LOCKED`로 고른 뒤 같은 짧은 트랜잭션에서 `in_flight`, 새 `lease_owner` 토큰, `lease_until`, `attempts+1`을 기록하고 **바로 커밋**한다. 지급 요청 중에는 DB 트랜잭션을 열어 두지 않는다.
+- 결과 기록은 항상 `WHERE event_id=? AND lease_owner=?`로 한다. 임대가 만료돼 다른 작업자가 가져갔다면 갱신 0건 → 이전 작업자는 상태를 덮어쓰지 못한다.
+- 지급 요청 시간 제한(5초) < 임대 시간(30초). 임대 시간이 짧으면 정상 요청 중에도 다른 작업자가 가져가 중복 요청이 늘고, 길면 작업자 장애 후 재처리가 늦어진다(측정 대상).
+
+| 대안 | 장점 | 단점 | 판단 |
+|---|---|---|---|
+| 잠금 유지 (트랜잭션을 연 채 지급 요청) | 코드 단순, 작업자 프로세스가 죽으면 트랜잭션 종료로 잠금 해제 | 지급 서버가 느리면 DB 트랜잭션·연결이 오래 묶임. 네트워크 단절은 DB가 즉시 알아차린다는 보장이 없음 | 기각 |
+| **임대 + 소유 토큰** | DB 트랜잭션이 짧음, 만료 시간으로 재처리 시점이 명확, 늦은 작업자 덮어쓰기 방지 | 상태·토큰 컬럼과 만료 처리 필요 | **채택** |
+
+### 5-3. 지급 (item-server)
+한 트랜잭션 안에서:
+1. `INSERT INTO grants(event_id, ...) ON CONFLICT DO NOTHING`
+2. 새로 들어간 경우에만 인벤토리 수량 증가
+3. 커밋 후 200 (`granted` 또는 `already_granted`)
+
+같은 event_id로 내용이 다르면 409. 지급 후 응답이 사라져 dispatcher가 재전송해도 1번에서 걸러진다.
+
+### 5-4. 재시도와 실패 보관함
+- 재시도 간격: 지수 백오프 (1, 2, 4 … 최대 60초) + 무작위 지연.
+- 시도 한도(기본 20회) 초과 → `status='dead'`. 상태 화면에 "확인 필요"로 표시.
+- 재처리: 원인 해결 후 운영자가 `status='pending', attempts=0`으로 되돌린다(스크립트 제공 예정). 재처리해도 5-3 때문에 중복 지급되지 않는다.
+
+### 5-5. 재시도 책임 구분
+| 구간 | 책임 | 검증 |
+|---|---|---|
+| 2xx를 받기 전 | **모의 결제사**가 발송 기록을 보관하고 재시도 | lb·receiver·DB 장애 중 보낸 이벤트가 최종 접수되는지 |
+| 2xx를 받은 뒤 | **중계 서비스**가 보관·전달·재시도 | 이후 어떤 장애가 나도 지급까지 가는지 |
+
+lb가 죽으면 **신규 접수는 중단된다.** 유실 여부는 결제사의 재시도에 달려 있으므로 위 두 구간을 따로 대조한다.
+
+## 6. DB 이중화와 전환
+
+### 6-1. 평상시
+- db-1 primary, db-2 standby. `synchronous_standby_names='db2'`, `synchronous_commit=on` → 커밋은 standby가 WAL을 디스크에 기록한 뒤 완료된다.
+- 앱 접속: `host=db-1,db-2 target_session_attrs=read-write` (psycopg 3 → libpq). 새 연결을 만들 때 쓰기 가능한 서버를 고른다.
+
+### 6-2. 접속 옵션이 해결하는 것과 못 하는 것
+| 항목 | 설계 | 상태 |
+|---|---|---|
+| 드라이버 지원 | psycopg 3.3(libpq 18 내장)이 다중 주소·`target_session_attrs` 지원 | [검증·로컬] T5: standby를 앞에 적어도 primary 선택, 전환 중 standby는 "read-only"로 건너뜀 |
+| 끊긴 연결 처리 | 연결 풀(psycopg_pool)이 연결을 꺼내기 전에 상태를 확인(check)하고, 끊긴 연결은 버리고 새로 만든다 | [검증·로컬] T5: 승격 후 앱이 새 primary로 재연결 |
+| 기존 연결·진행 중 트랜잭션 | **옮겨지지 않는다.** 실패한 요청은 오류로 끝난다 | — |
+| 결과를 모르는 요청 | receiver는 503 → 결제사 재시도 → event_id 중복 무시. dispatcher는 결과 기록 실패 시 임대 만료 후 재처리 → item-server 중복 차단 | [검증·로컬] T3, T4, T6 |
+
+### 6-3. primary 장애 절차 (수동, 시간 측정)
+1. 감지: primary 응답 없음 알림, receiver 503 증가.
+2. **옛 primary 차단**: db-1 VM을 정지하거나 db-1 ufw에서 5432를 막는다. 두 서버가 동시에 쓰기를 받는 상황을 막는 단계.
+3. db-2 승격: `pg_ctl promote` (또는 `SELECT pg_promote()`).
+4. 동기 복제 상대가 없으므로 db-2에서 `synchronous_standby_names=''`로 바꾼다. 이 상태는 **복제본이 없는 단독 운영 모드**이며, 이 동안 접수한 데이터는 db-2 디스크에만 있다(위험 허용 구간).
+5. 앱 재연결 확인: 새 연결이 db-2로 붙는지, receiver 2xx가 회복되는지.
+6. 옛 primary 재합류: db-1을 `pg_rewind`로 db-2에 맞춘 뒤 standby로 기동.
+7. 동기 복제 복귀: db-1이 따라잡으면 db-2의 `synchronous_standby_names`를 다시 설정. 복귀 조건 = 복제 지연 0 확인.
+
+측정: 감지 시각, 2~5단계 소요 시간(RTO), 단독 운영 모드 지속 시간, 접수 실패 건수와 최종 접수 여부.
+
+### 6-4. standby 장애 절차
+- 동기 복제라 primary 커밋이 멈춘다 → receiver 응답 지연·실패.
+- **로컬 테스트로 확인한 사실 (T7 재현)**
+  - `statement_timeout=2s`를 건 세션의 커밋이 6초 뒤에도 SyncRep 대기 상태였다. 이 설정으로는 대기가 끝나지 않았다.
+  - 드라이버의 취소 요청(`cancel_safe`)은 대기를 끝냈지만, 커밋은 **오류 없이 성공**으로 돌아왔고 경고("canceling wait for synchronous replication")만 남았다. 행은 primary에만 있었다.
+- 해석: 취소 기능으로 앱이 대기를 끊을 수는 있다. 다만 그 결과를 성공으로 보고 2xx를 보내면 "standby까지 기록된 뒤 접수"라는 설계 약속이 깨진다. 이 경우는 성공을 단정하지 말고 503으로 응답해 결제사 재시도와 중복 무시로 처리해야 한다.
+- **현재 구현은 이 대기를 제한하지 않는다.** 운영 절차(아래 감지·전환)로 해소한다. 그동안 대기 중 요청과 DB 연결이 쌓여 연결 풀이 바닥나면 receiver는 503을 늘려 보낸다(위험으로 기록, T5에서 대기 세션 11개 관측).
+- 감지: `pg_stat_replication`에 동기 standby가 없음, `pg_stat_activity`의 `wait_event='SyncRep'` 세션 수 증가 → 알림.
+- 대응: primary에서 `synchronous_standby_names=''` 후 reload → 비동기 단독 운영 모드. 대기 중이던 커밋은 이때 완료된다(T5에서 확인). **가용성은 회복되지만 이 동안의 데이터는 한 곳에만 있다.**
+- 복귀: standby 복구·따라잡기 확인 후 동기 복제 재설정.
+
+## 7. 단일 장애점(SPOF) 분석
+
+| 구성 요소 | 죽으면 | 대응 | 남는 위험 (검증 전 가설) |
+|---|---|---|---|
+| item-server | 지급 중단 | 이벤트 보관 후 복구 시 재전달 | 지연. 복구 후 소진 시간은 측정 |
+| receiver Pod | 일부 요청 실패 | 2개 이상, 노드 분산, PDB, HPA | 실패한 요청은 결제사 재시도에 의존 |
+| dispatcher | 전달 지연 | 2개 운영, 임대 만료 후 재처리 | 임대 시간만큼 재처리 지연 |
+| worker 노드 1대 | 그 노드 Pod 중단 | worker 3대, lb 헬스체크, 재스케줄 | 남은 4 vCPU / 8GiB로 버틸 수 있는지 측정 필요 |
+| DB primary | 접수·전달 중단 | 6-3 수동 전환 | 전환 동안 접수 중단, 단독 운영 모드 위험 |
+| DB standby | 커밋 멈춤 | 6-4 비동기 전환 | 전환 판단까지 접수 지연, 단독 운영 모드 위험 |
+| Redis | 캐시 미스 | DB 직접 조회 | 조회 폭주 시 primary 부하 증가 |
+| lb VM | **신규 접수 중단** | 결제사 재시도 + Terraform 재생성 | **잔존 SPOF.** 재생성은 복구 대책이지 이중화가 아님 |
+| control plane | 실행 중 Pod 유지, 재스케줄·HPA 불가 | 장애 중 배포 금지 | **잔존 SPOF** (자원 한도) |
+| 공용 DB 서버 | 중계·지급 모두 중단 | — | item-server **앱** 장애와는 독립이지만 **DB 장애는 함께 영향**을 받는 단순화 |
+
+## 8. 대안 비교
+
+### 8-1. 외부 진입점
+| 대안 | 판단 |
+|---|---|
+| **Nginx LB VM 1대** | **기본안.** 노드 장애는 헬스체크로 우회, LB 자체는 잔존 SPOF |
+| Keepalived VIP + Nginx 2대 (Shared Network) | 불가 (VIP 스푸핑 방지) |
+| 격리망 + 가상 라우터 LB + Nginx 2대 | **확인 후보.** Nginx는 이중화되지만 SPOF가 가상 라우터로 옮겨갈 수 있음. 확인 항목: ① 격리망 VM → Shared Network NodePort 통신 ② VPN → 가상 라우터 공인 IP 접근 ③ LB 규칙 제공 여부 ④ 가상 라우터 이중화(redundant router) 제공 여부 ⑤ VM·IP·스토리지 한도. **확인 시간 4시간 제한**, 불명확하면 기본안 유지 |
+| 특정 노드 NodePort 직접 | 그 노드가 SPOF. 기각 |
+| Service `LoadBalancer` | 환경 미지원 |
+
+### 8-2. 이벤트 저장과 대기열
+| 대안 | 판단 |
+|---|---|
+| **PostgreSQL 테이블 큐** | **채택.** 커밋 = 접수가 명확하고 구성 요소가 적음. 처리량 한계는 측정으로 확인 |
+| Redis Streams | 영구 저장 보장이 설정에 좌우, 저장소가 둘로 나뉨 |
+| RabbitMQ / Kafka | 현재 규모에 과함. 확장 계획에서 검토 |
+
+### 8-3. DB 복제
+| 대안 | 판단 |
+|---|---|
+| **동기 복제** | **채택.** primary를 잃어도 커밋된 이벤트가 standby에 있음. 대가: 커밋 지연 증가(측정), standby 장애 시 커밋 멈춤(6-4) |
+| 비동기 복제 | 장애 시 임시 운영 모드로만 사용 |
+| 단일 DB + 주기 백업 | 백업 주기만큼 손실. 백업은 별도로 운영 |
+| 클러스터 내부 StatefulSet | StorageClass 미확인, 노드 장애가 DB 장애로 번짐 |
+
+### 8-4. 작업 확보 방식
+5-2 표 참고. 임대 + 소유 토큰 채택.
+
+## 9. 네트워크와 접근 경로 분리 (모두 시험으로 확인 예정)
+
+| 경로 | 의도 | 구현 수단 | 확인 방법 |
+|---|---|---|---|
+| 외부 → lb | 443만 허용 | lb ufw | 다른 포트 접속 실패 |
+| 외부 → NodePort 직접 | lb 경유만 허용하고 싶음 | 노드 호스트 방화벽 또는 Calico 호스트 정책 (NetworkPolicy는 Pod 트래픽 중심이고 NodePort의 출발지 주소 변환에 영향을 받으므로 그대로 쓰지 않음) | lb가 아닌 곳에서 NodePort 접속이 막히는지 |
+| item-server 외부 노출 | 차단 | ClusterIP만 사용 | 외부에서 접근 불가 |
+| 다른 Pod → item-server | dispatcher만 허용 | NetworkPolicy (ns 간) | 다른 Pod에서 호출 실패 |
+| 앱 → DB 5432 | worker 노드 IP만 허용 | DB VM ufw | 다른 VM에서 접속 실패 |
+| DB 계정 | 앱별 최소 권한 | DB 역할 분리 (receiver INSERT·SELECT, status-api SELECT) | 권한 밖 쿼리 실패 |
+| 관리 SSH | 키 인증만 | ufw, PasswordAuthentication no | 비밀번호 로그인 실패 |
+
+## 10. 자원
+
+| 자원 | 오퍼링 | 대수 | vCPU / 메모리 |
+|---|---|---|---|
+| CKS control | Medium | 1 | 2 / 4GiB |
+| CKS worker | Medium | 3 | 6 / 12GiB |
+| PostgreSQL | Medium | 2 | 4 / 8GiB |
+| lb | Small | 1 | 1 / 2GiB |
+| k6 | Small | 1 | 1 / 2GiB |
+| **합계** | | **8** | **14 / 28GiB** (한도 16 / 32GiB) |
+
+- **할당 한도에는 들어간다.** 장애 시 실행 여유는 측정이 필요하다: 앱·모니터링이 쓰는 worker 합계는 6 vCPU / 12GiB이고, 1대가 꺼지면 4 vCPU / 8GiB로 버텨야 한다. 각 Pod에 requests를 정하고 N-1 상황을 S1에서 시험한다.
+- 디스크: VM 기본 디스크 크기는 12/4에 확인 후 기입. DB 데이터는 이벤트 1건 약 1KB 기준 10만 건/일이면 약 100MB/일, 30일 약 3GB + WAL·백업. 주 스토리지 240GiB 안에 드는지 확정 후 기록.
+
+## 11. 부하 시나리오 (01-requirements 6장과 동일 기준)
+
+| 구간 | 유입 | 비고 |
+|---|---|---|
+| 평상시 | 5 RPS | |
+| 출시 피크 | 2분간 평균 50 RPS (6,000건), 초 단위 최대 150 RPS | 수신 p95 목표 적용 구간 |
+| 피크 이후 | 10 RPS | |
+| 장애 중 유입 (지급 서버 10분 중단, 피크 시작과 동시) | 2분×50 + 8분×10 = **10,800건** 누적 | |
+| 복구 후 | 신규 10 RPS 계속 유입 | 10분 안에 소진하려면 dispatcher가 **10 + 10,800/600 = 28건/초 이상** 처리해야 함 |
+
+v0.1의 "30,000건을 100건/초로 5분" 계산은 (1) 1분 피크를 10분 내내 지속된다고 가정했고 (2) 복구 후 신규 유입을 빼먹은 오류였다.
+
+## 12. 12/4 확인 목록
+- [ ] CKS control 1 + worker 3 생성, StorageClass 유무
+- [ ] VM 고정 IP 지정, 노드 IP를 Terraform 출력으로 얻는 방법
+- [ ] VM 기본 디스크 크기 → 10장 디스크 계산 확정
+- [ ] (4시간 제한) 격리망 + 가상 라우터 LB 후보 5개 항목
+
+## 13. 로컬 검증 결과 (12/2)
+
+실제 PostgreSQL 16(primary + 동기 복제 standby)과 실제 앱 프로세스로 실행. 같은 코드(해시 `645044cc…`)로 두 번 연속 실행해 7개 모두 통과, 실패 시 실행 명령 종료 코드 1 확인.
+상세: `tests/local/results/20261202-222925/report.md`, `tests/local/results/20261202-223055/report.md`
+
+| 테스트 | 결과 | 핵심 수치 (첫 번째 실행) |
+|---|---|---|
+| T1 지급 서버 중단 후 복구 | 통과 | 중단 중 300건 전부 2xx 접수·보관, 복구 후 전부 지급, 대조 불일치 0 |
+| T2 같은 이벤트 반복 전송 | 통과 | 50건 × 5회 = 250요청 → 저장 50, 지급 50, 같은 ID 다른 내용 409 |
+| T3 지급 완료 후 응답 유실 | 통과 | 응답 유실 20회 → 재전송이 모두 "이미 지급"으로 차단, 지급 40/40 |
+| T4 작업자 강제 종료 | 통과 | SIGKILL 시점 처리 중 20건 → 임대 만료 후 전부 완료, 늦은 작업자 기록 0건 반영 |
+| T6 지급 처리 중 DB 중단 | 통과 | DB 4.3초 중단 동안 dispatcher 생존, 결과 기록 실패 8건 → 복구 후 3.6초에 30건 전부 지급 |
+| T7 동기 복제 대기 재현 | 통과 | 6-4 참고 |
+| T5 DB 전환 | 통과 | **장애 전에 2xx 받은 미지급 100건이 standby에도 있었고, 승격 후 100건 전부 지급.** 장애 중 발송 40건도 재시도로 접수·지급 |
+
+**검토·테스트로 발견해 고친 것**
+- dispatcher가 SIGTERM을 받고도 종료되지 않음 → 종료 시 연결 풀을 직접 닫도록 수정 (T4 실행 중 발견)
+- 지급 후 결과 기록 단계의 DB 오류가 실행 루프 전체를 끝낼 수 있음 → 이벤트별 오류 처리 (코드 검토로 발견, T6으로 확인)
+- T5가 장애 이후 새 이벤트만 검증하던 문제 → 장애 전 접수분 보존 검증으로 변경
+- 실패해도 실행 명령이 성공으로 끝나던 문제 → 종료 코드 1
+
+**아직 검증하지 않은 것**
+- 네트워크 단절(프로세스 정지와 별개), 옛 primary `pg_rewind` 재합류, 부하 상황 처리량, Redis 캐시, 게이머용 웹 화면, 클라우드 환경 전체
+- T5·T6·T7은 같은 호스트 프로세스로 단순화했고, 옛 primary 차단은 프로세스 정지로 대신했다.
+- 로컬 실행기는 postgres 관리자 계정과 인증 없는(trust) 접속을 쓴다. **클라우드에 재사용하지 않고** 앱별 DB 계정·비밀번호 인증·접속 제한을 따로 적용한다.
