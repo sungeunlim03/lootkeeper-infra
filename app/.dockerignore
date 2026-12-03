@@ -1,0 +1,6 @@
+# 허용 목록 방식: 아래에서 다시 허용한 파일만 이미지 빌드에 들어간다
+*
+!requirements.txt
+!lootkeeper/
+**/__pycache__
+**/*.pyc

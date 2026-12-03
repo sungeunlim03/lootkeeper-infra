@@ -1,0 +1,51 @@
+# 앱 이미지 빌드 → GHCR 저장
+# - 빌드 범위는 app/ 만 (secrets/ 는 .gitignore 라 체크아웃에도 없지만, 범위로 한 번 더 막는다)
+# - 클러스터 노드가 amd64 이므로 linux/amd64 로 고정
+# - 태그 = 커밋 해시. 배포는 digest(sha256)로 고정하고, 커밋·digest 를 실행 요약에 남긴다
+name: image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/lootkeeper
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: GHCR 로그인 (이 저장소 실행 동안만 유효한 토큰)
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: 빌드·푸시 (linux/amd64)
+        run: |
+          docker buildx create --use
+          docker buildx build app \
+            --platform linux/amd64 \
+            --label org.opencontainers.image.source="${{ github.server_url }}/${{ github.repository }}" \
+            --label org.opencontainers.image.revision="${GITHUB_SHA}" \
+            -t "${IMAGE}:${GITHUB_SHA}" \
+            --metadata-file meta.json \
+            --push
+
+      - name: 커밋·digest 기록
+        run: |
+          DIGEST=$(python3 -c "import json;print(json.load(open('meta.json'))['containerimage.digest'])")
+          {
+            echo "### 이미지"
+            echo "- 커밋: \`${GITHUB_SHA}\`"
+            echo "- 태그: \`${IMAGE}:${GITHUB_SHA}\`"
+            echo "- digest: \`${DIGEST}\`"
+            echo "- 배포용: \`${IMAGE}@${DIGEST}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "${IMAGE}@${DIGEST}"
