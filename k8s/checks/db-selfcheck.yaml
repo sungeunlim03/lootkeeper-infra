@@ -1,0 +1,122 @@
+# 앱 계정 4개로 Pod 안에서 DB 접속·출발지·권한 확인 (lootkeeper.selfcheck)
+# 앱 Deployment 와 같은 Secret·DSN·보안 설정을 쓴다. RUN_ID·IMAGE_REF 는 selfcheck.sh 가 채움
+# 데이터는 바꾸지 않는다 (허용 작업은 ROLLBACK, UPDATE·DELETE 는 WHERE false)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: selfcheck-receiver-RUN_ID
+  namespace: lootkeeper
+  labels: {lk-check: db, run: "RUN_ID"}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {lk-check: db}
+    spec:
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: check
+          image: IMAGE_REF
+          command: ["python", "-m", "lootkeeper.selfcheck", "--role", "lk_receiver", "--dsn-env", "LK_DB_DSN"]
+          env:
+            - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
+            - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_receiver target_session_attrs=read-write connect_timeout=3"}
+            - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
+            - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+            - {name: NODE_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+            - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+          volumeMounts: [{name: db-password, mountPath: /var/run/lk/db, readOnly: true}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumes: [{name: db-password, secret: {secretName: lk-receiver-db, defaultMode: 0440}}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: selfcheck-dispatcher-RUN_ID
+  namespace: lootkeeper
+  labels: {lk-check: db, run: "RUN_ID"}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {lk-check: db}
+    spec:
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: check
+          image: IMAGE_REF
+          command: ["python", "-m", "lootkeeper.selfcheck", "--role", "lk_dispatcher", "--dsn-env", "LK_DB_DSN"]
+          env:
+            - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
+            - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_dispatcher target_session_attrs=read-write connect_timeout=3"}
+            - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
+            - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+            - {name: NODE_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+            - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+          volumeMounts: [{name: db-password, mountPath: /var/run/lk/db, readOnly: true}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumes: [{name: db-password, secret: {secretName: lk-dispatcher-db, defaultMode: 0440}}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: selfcheck-status-RUN_ID
+  namespace: lootkeeper
+  labels: {lk-check: db, run: "RUN_ID"}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {lk-check: db}
+    spec:
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: check
+          image: IMAGE_REF
+          command: ["python", "-m", "lootkeeper.selfcheck", "--role", "lk_status", "--dsn-env", "LK_DB_DSN"]
+          env:
+            - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
+            - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_status target_session_attrs=read-write connect_timeout=3"}
+            - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
+            - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+            - {name: NODE_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+            - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+          volumeMounts: [{name: db-password, mountPath: /var/run/lk/db, readOnly: true}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumes: [{name: db-password, secret: {secretName: lk-status-db, defaultMode: 0440}}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: selfcheck-item-RUN_ID
+  namespace: game
+  labels: {lk-check: db, run: "RUN_ID"}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {lk-check: db}
+    spec:
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: check
+          image: IMAGE_REF
+          command: ["python", "-m", "lootkeeper.selfcheck", "--role", "game_item", "--dsn-env", "GAME_DB_DSN"]
+          env:
+            - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
+            - {name: GAME_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=gamedb user=game_item target_session_attrs=read-write connect_timeout=3"}
+            - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
+            - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+            - {name: NODE_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+            - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+          volumeMounts: [{name: db-password, mountPath: /var/run/lk/db, readOnly: true}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumes: [{name: db-password, secret: {secretName: game-item-db, defaultMode: 0440}}]

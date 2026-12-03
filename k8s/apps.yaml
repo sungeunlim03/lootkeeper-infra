@@ -1,0 +1,237 @@
+# LootKeeper 앱 배포 (설계 문서 3장)
+# - IMAGE_REF 는 deploy.sh 가 digest 로 고정한 이미지 주소로 바꿔 넣는다 (태그만 쓰면 같은 이름에 다른 이미지가 올 수 있음)
+# - DB 주소는 ConfigMap lk-db(hosts), 비밀번호는 앱별 Secret 을 파일로 붙인다 (DSN·환경 변수에 비밀번호 없음)
+# - Secret 파일 권한 0440 + fsGroup 10001 → 앱 사용자(UID 10001)만 그룹으로 읽는다 (로컬 시험 P6 과 같은 구성)
+# - readinessProbe 는 /healthz: DB 장애 때도 receiver 가 서비스에 남아 503 을 돌려줘야 결제사가 재시도한다 (설계 5-1)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: receiver
+  namespace: lootkeeper
+  labels: {app: receiver}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: receiver}
+  template:
+    metadata:
+      labels: {app: receiver}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: receiver}}}
+      containers:
+        - name: receiver
+          image: IMAGE_REF
+          command: ["uvicorn", "lootkeeper.receiver:app", "--host", "0.0.0.0", "--port", "8080"]
+          ports: [{containerPort: 8080, name: http}]
+          env:
+            - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
+            - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_receiver target_session_attrs=read-write connect_timeout=3"}
+            - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
+            - {name: WEBHOOK_SECRETS_FILE, value: /var/run/lk/webhook/secrets}
+          volumeMounts:
+            - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
+            - {name: webhook, mountPath: /var/run/lk/webhook, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5, failureThreshold: 2}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, failureThreshold: 3}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - {name: db-password, secret: {secretName: lk-receiver-db, defaultMode: 0440}}
+        - {name: webhook, secret: {secretName: lk-webhook, defaultMode: 0440}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dispatcher
+  namespace: lootkeeper
+  labels: {app: dispatcher}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: dispatcher}
+  template:
+    metadata:
+      labels: {app: dispatcher}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: dispatcher}}}
+      containers:
+        - name: dispatcher
+          image: IMAGE_REF
+          command: ["python", "-m", "lootkeeper.dispatcher"]
+          env:
+            - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
+            - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_dispatcher target_session_attrs=read-write connect_timeout=3"}
+            - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
+            - {name: ITEM_SERVER_URL, value: "http://item-server.game.svc.cluster.local:8080"}
+          volumeMounts:
+            - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - {name: db-password, secret: {secretName: lk-dispatcher-db, defaultMode: 0440}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: status-api
+  namespace: lootkeeper
+  labels: {app: status-api}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: status-api}
+  template:
+    metadata:
+      labels: {app: status-api}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: status-api}}}
+      containers:
+        - name: status-api
+          image: IMAGE_REF
+          command: ["uvicorn", "lootkeeper.status_api:app", "--host", "0.0.0.0", "--port", "8080"]
+          ports: [{containerPort: 8080, name: http}]
+          env:
+            - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
+            - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_status target_session_attrs=read-write connect_timeout=3"}
+            - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
+          volumeMounts:
+            - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5, failureThreshold: 2}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, failureThreshold: 3}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - {name: db-password, secret: {secretName: lk-status-db, defaultMode: 0440}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: item-server
+  namespace: game
+  labels: {app: item-server}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: item-server}
+  template:
+    metadata:
+      labels: {app: item-server}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: item-server}}}
+      containers:
+        - name: item-server
+          image: IMAGE_REF
+          command: ["uvicorn", "lootkeeper.item_server:app", "--host", "0.0.0.0", "--port", "8080"]
+          ports: [{containerPort: 8080, name: http}]
+          env:
+            - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
+            - {name: GAME_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=gamedb user=game_item target_session_attrs=read-write connect_timeout=3"}
+            - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
+            - {name: FAULT_INJECTION, value: "0"}
+          volumeMounts:
+            - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5, failureThreshold: 2}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, failureThreshold: 3}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - {name: db-password, secret: {secretName: game-item-db, defaultMode: 0440}}
+        - {name: tmp, emptyDir: {}}
+---
+# 외부 진입: NodePort (lb VM 의 Nginx 가 워커 3대의 이 포트로 분산, 설계 1장)
+apiVersion: v1
+kind: Service
+metadata:
+  name: receiver
+  namespace: lootkeeper
+spec:
+  type: NodePort
+  selector: {app: receiver}
+  ports: [{port: 80, targetPort: http, nodePort: 30080}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: status-api
+  namespace: lootkeeper
+spec:
+  type: NodePort
+  selector: {app: status-api}
+  ports: [{port: 80, targetPort: http, nodePort: 30081}]
+---
+# item-server 는 클러스터 안에서만 (외부 노출 없음, 설계 9장)
+apiVersion: v1
+kind: Service
+metadata:
+  name: item-server
+  namespace: game
+spec:
+  type: ClusterIP
+  selector: {app: item-server}
+  ports: [{port: 8080, targetPort: http}]
+---
+# 노드 점검·재배포 중에도 receiver 가 최소 1개는 남도록
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: receiver
+  namespace: lootkeeper
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: receiver}

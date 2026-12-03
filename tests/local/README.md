@@ -46,3 +46,25 @@ python3 -u tests/local/test_password_file.py
 
 - 시험이 실제로 실패를 잡는지 확인: 앱이 비밀번호 파일을 무시하도록 일부러 고친 코드로 돌리면 7개가 실패하고 종료 코드 1 (12/4 확인, 결과 파일은 남기지 않음).
 - 범위: 로컬 단일 호스트. 실제 컨테이너(UID 10001)와 K8s Secret 볼륨 권한은 클라우드에서 따로 확인한다.
+
+## selfcheck 판정 시험 (12/4 추가)
+클라우드 Pod 에서 쓸 점검 도구(`python -m lootkeeper.selfcheck`)가 권한을 맞게 판정하는지 먼저 로컬에서 확인한다.
+권한은 `config/db/setup-db.sh` 의 GRANT·REVOKE 문을 그대로 읽어 적용한다.
+
+```bash
+python3 -u tests/local/test_selfcheck.py
+```
+- S1 계정 4개가 setup-db.sh 권한으로 모두 통과, S2 시험 뒤 남은 데이터 0건
+- S3 권한을 넓히면(lk_status 에 DELETE) 실패로 잡음, S4 좁히면(lk_receiver INSERT 회수) 실패로 잡음, S5 출발지가 노드 IP 와 다르면 실패
+- S6 다른 DB 접속 시험은 서버가 거부했을 때(pg_hba 거부 28000·권한 거부 42501)만 통과. 닫힌 포트·응답 없는 주소는 "판정 불가", S7 DB 를 끈 상태에서도 통과로 오판하지 않음
+- 판정 로직을 예전처럼(접속 오류면 무조건 거부로 인정) 되돌리면 S6·S7 이 실패로 잡힘 (12/4 확인)
+- 범위: 로컬은 출발지가 127.0.0.1 이라 Calico 출발지 주소 변환은 확인하지 못한다 → 클라우드에서 확인
+
+## K8s 점검 스크립트 판정 시험 (12/4 추가)
+`k8s/checks/pull-test.sh` 를 가짜 kubectl 로 돌려 판정만 확인한다 (클러스터 불필요).
+
+```bash
+python3 -u tests/local/test_k8s_scripts.py
+```
+- K1 워커 0대 → 실패, K2 2대(기대 3대) → 실패, K3 3대 모두 성공 → 통과, K4 3대 중 1대 실패 → 실패
+- 워커 수 검사를 뺀 예전 스크립트는 K1·K2 를 통과(종료 코드 0)로 끝냄을 확인

@@ -8,16 +8,21 @@
 """
 import json
 import logging
+import os
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from .common import env, make_pool, payload_hash, validate_event, verify
+from .common import env, make_pool, payload_hash, read_secret_file, validate_event, verify
 
 log = logging.getLogger("receiver")
 
-SECRETS = [s for s in env("WEBHOOK_SECRETS").split(",") if s]
+# 서명 키: 클러스터에서는 Secret 파일(WEBHOOK_SECRETS_FILE), 로컬 테스트에서는 환경 변수.
+# 쉼표로 여러 개를 두면 키 교체 기간에 현재 키와 이전 키를 모두 받는다.
+_secrets_file = os.environ.get("WEBHOOK_SECRETS_FILE")
+_raw = read_secret_file(_secrets_file) if _secrets_file else env("WEBHOOK_SECRETS")
+SECRETS = [s.strip() for s in _raw.split(",") if s.strip()]
 pool = make_pool(env("LK_DB_DSN"), max_size=env("DB_POOL_MAX", "10", int), name="receiver")
 
 app = FastAPI(title="lootkeeper-receiver")

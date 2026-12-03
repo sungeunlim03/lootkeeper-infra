@@ -17,21 +17,21 @@ def env(name, default=None, cast=str):
     return cast(value)
 
 
-def read_password_file(path):
-    """K8s Secret을 파일로 붙인 비밀번호를 읽는다.
-    비밀번호를 환경 변수(PGPASSWORD)나 DSN에 넣지 않기 위한 방식이다.
+def read_secret_file(path):
+    """K8s Secret을 파일로 붙인 비밀 값(DB 비밀번호, 웹훅 서명 키)을 읽는다.
+    비밀 값을 환경 변수(PGPASSWORD 등)나 DSN에 넣지 않기 위한 방식이다.
     실패하면 경로와 원인만 알리고, 파일 내용은 오류 메시지에 넣지 않는다."""
     try:
         with open(path, encoding="utf-8") as f:
             password = f.read().strip()
     except FileNotFoundError:
-        raise RuntimeError(f"비밀번호 파일이 없습니다: {path}") from None
+        raise RuntimeError(f"비밀 값 파일이 없습니다: {path}") from None
     except PermissionError:
-        raise RuntimeError(f"비밀번호 파일을 읽을 권한이 없습니다: {path}") from None
+        raise RuntimeError(f"비밀 값 파일을 읽을 권한이 없습니다: {path}") from None
     except OSError as exc:
-        raise RuntimeError(f"비밀번호 파일을 읽지 못했습니다: {path} ({type(exc).__name__})") from None
+        raise RuntimeError(f"비밀 값 파일을 읽지 못했습니다: {path} ({type(exc).__name__})") from None
     if not password:
-        raise RuntimeError(f"비밀번호 파일이 비어 있습니다: {path}")
+        raise RuntimeError(f"비밀 값 파일이 비어 있습니다: {path}")
     return password
 
 
@@ -48,7 +48,7 @@ def make_pool(dsn, min_size=1, max_size=10, name="db"):
     kwargs = {}
     password_file = os.environ.get("DB_PASSWORD_FILE")
     if password_file:
-        kwargs["password"] = read_password_file(password_file)
+        kwargs["password"] = read_secret_file(password_file)
     return ConnectionPool(
         dsn,
         kwargs=kwargs,
