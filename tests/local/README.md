@@ -27,3 +27,22 @@ python3 -u tests/local/run_failure_tests.py
 | T6 지급 처리 중 DB 중단 | dispatcher가 죽지 않고, 복구 후 전부 지급됨 |
 | T7 동기 복제 대기 재현 | statement_timeout은 대기를 끝내지 못하고, 취소 요청은 primary에만 커밋된 채 성공으로 돌아옴 |
 | T5 DB primary 장애와 전환 (단순화) | 장애 전 2xx 받은 미지급 이벤트가 승격 후에도 보존·지급됨, 드라이버·연결 풀 재연결 |
+
+## 비밀번호 파일 방식 시험 (12/4 추가)
+T1~T7은 trust 접속이라 비밀번호 전달 방식을 증명하지 못한다. 그래서 `scram-sha-256` 인증만 허용하는 임시 PostgreSQL로 따로 확인한다.
+
+```bash
+python3 -u tests/local/test_password_file.py
+```
+
+| 경우 | 기대 결과 |
+|---|---|
+| P1 올바른 비밀번호 파일 | SCRAM 인증 성공 (서버 로그 `method=scram-sha-256`) |
+| P2 틀린 비밀번호 | 접속 실패 (서버 로그 `password authentication failed`) |
+| P3 파일 없음 / P4 빈 파일 / P5 읽기 권한 없음(root:root 0400, UID 10001) | 경로와 원인만 담은 오류 |
+| P6 K8s 방식 권한 (root:10001 0440, UID 10001) | 읽기와 SCRAM 인증 성공 |
+| P7 DSN에 password 포함 | 거부 |
+| 공통 | 앱 출력·서버 로그에 비밀번호 원문 없음 |
+
+- 시험이 실제로 실패를 잡는지 확인: 앱이 비밀번호 파일을 무시하도록 일부러 고친 코드로 돌리면 7개가 실패하고 종료 코드 1 (12/4 확인, 결과 파일은 남기지 않음).
+- 범위: 로컬 단일 호스트. 실제 컨테이너(UID 10001)와 K8s Secret 볼륨 권한은 클라우드에서 따로 확인한다.

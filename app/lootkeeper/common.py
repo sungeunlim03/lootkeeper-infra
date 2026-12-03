@@ -17,13 +17,41 @@ def env(name, default=None, cast=str):
     return cast(value)
 
 
+def read_password_file(path):
+    """K8s Secret을 파일로 붙인 비밀번호를 읽는다.
+    비밀번호를 환경 변수(PGPASSWORD)나 DSN에 넣지 않기 위한 방식이다.
+    실패하면 경로와 원인만 알리고, 파일 내용은 오류 메시지에 넣지 않는다."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            password = f.read().strip()
+    except FileNotFoundError:
+        raise RuntimeError(f"비밀번호 파일이 없습니다: {path}") from None
+    except PermissionError:
+        raise RuntimeError(f"비밀번호 파일을 읽을 권한이 없습니다: {path}") from None
+    except OSError as exc:
+        raise RuntimeError(f"비밀번호 파일을 읽지 못했습니다: {path} ({type(exc).__name__})") from None
+    if not password:
+        raise RuntimeError(f"비밀번호 파일이 비어 있습니다: {path}")
+    return password
+
+
 def make_pool(dsn, min_size=1, max_size=10, name="db"):
     """DSN에 여러 주소와 target_session_attrs=read-write를 넣으면
     새 연결을 만들 때 쓰기 가능한 서버를 고른다.
     check=check_connection: 풀에서 꺼내기 전에 연결이 살아 있는지 확인하고,
-    끊긴 연결은 버리고 새로 만든다(DB 전환 후 재연결)."""
+    끊긴 연결은 버리고 새로 만든다(DB 전환 후 재연결).
+    DB_PASSWORD_FILE이 있으면 그 파일의 비밀번호를 DSN과 따로 연결 인자로 넘긴다.
+    DB 접속 실패로 프로세스를 끝내지는 않는다: DB 전환 중에도 receiver가 떠 있어야 503을 줄 수 있다."""
+    if "password" in dsn.lower():
+        # 비밀번호는 DSN(설정·로그에 남기 쉬운 문자열)에 넣지 않는다
+        raise RuntimeError("DSN에 password를 넣지 말고 DB_PASSWORD_FILE을 쓰세요")
+    kwargs = {}
+    password_file = os.environ.get("DB_PASSWORD_FILE")
+    if password_file:
+        kwargs["password"] = read_password_file(password_file)
     return ConnectionPool(
         dsn,
+        kwargs=kwargs,
         min_size=min_size,
         max_size=max_size,
         name=name,

@@ -49,3 +49,17 @@ jobs:
             echo "- 배포용: \`${IMAGE}@${DIGEST}\`"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "${IMAGE}@${DIGEST}"
+          echo "DIGEST=${DIGEST}" >> "$GITHUB_ENV"
+
+      # 공개 여부를 정하기 전에 이미지 안을 확인한다 (취약점 검사와는 별개: 비밀 파일이 들어갔는지 보는 단계)
+      - name: 이미지 내용 확인
+        run: |
+          REF="${IMAGE}@${DIGEST}"
+          docker pull -q "$REF"
+          echo "[실행 사용자]"; docker run --rm --entrypoint id "$REF"
+          echo "[의존성 import]"; docker run --rm --entrypoint python "$REF" -c "import fastapi, uvicorn, psycopg, psycopg_pool, httpx; print('imports ok')"
+          echo "[/srv 파일 목록]"; docker run --rm --entrypoint find "$REF" /srv -type f
+          echo "[비밀 파일 이름 검색: root 권한으로 전체 확인, 비어 있어야 함]"
+          FOUND=$(docker run --rm --user 0 --entrypoint find "$REF" / -xdev \( -name '*.tfstate*' -o -name '*.tfvars' -o -name 'db.env' -o -name '*kubeconfig*' -o -name '*.pem' -o -name '.pgpass' \) -not -path '/usr/*' -not -path '/etc/ssl/*' -print)
+          echo "${FOUND:-(없음)}"
+          test -z "$FOUND"
