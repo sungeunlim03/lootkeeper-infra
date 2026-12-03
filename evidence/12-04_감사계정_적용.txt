@@ -1,0 +1,46 @@
+# [실행 로그 원문, IP만 가림] 12/4 02:0x KST  대조 전용 읽기 계정 lk_audit 추가 (변경 작업)
+# 실행: 사용자 PC 에서 bash config/db/add-audit-role.sh <DB1_IP> <DB2_IP> "<WORKER_1_IP> <WORKER_2_IP> <WORKER_3_IP>" (먼저 plan 으로 내용 확인 → --apply)
+
+== 0. 역할 확인
+db-1 recovery=f (f 여야 함), db-2 recovery=t (t 여야 함), 복제=sync (sync 여야 함)
+
+== 1. 비밀번호 (secrets/db.env)
+AUDIT_PW 추가 (값은 출력하지 않음)
+
+== 2. db-1: 계정·권한 (audit-role.sql)
+적용
+
+== 3. pg_hba (두 서버) + reload
+<DB1_IP> 적용
+<DB2_IP> 적용
+
+== 4. 자동 판정
+  role_attrs_minimal|t
+  default_read_only|t
+  no_member_of_other_roles|t
+  lootkeeper_events_select_only|t
+  lootkeeper_no_other_table_grants|t
+  lootkeeper_no_create|t
+  gamedb_grants_inventory_select_only|t
+  gamedb_no_other_table_grants|t
+  gamedb_no_create|t
+  <DB1_IP> pg_hba: lk_audit 규칙 3개 (기대 3), 오류 줄 0개 (기대 0)
+  <DB2_IP> pg_hba: lk_audit 규칙 3개 (기대 3), 오류 줄 0개 (기대 0)
+  db-2(standby) 에 계정 복제: 1 (기대 1)
+  적용 후 복제 상태: sync (기대 sync)
+
+판정: 통과 - lk_audit 추가·권한·접근 규칙 확인
+
+$ bash k8s/deploy.sh prepare   (요약: 새로 생긴 것만)
+namespace/lk-audit created
+  ConfigMap lk-audit/lk-db 적용
+  Secret lk-audit/lk-audit-db 적용
+  lk-audit/lk-audit-db  키: password  last-applied 주석: 없음
+
+# 결론 (이번에 직접 확인한 범위)
+# - [검증·클라우드] lk_audit: 로그인만 가능한 일반 계정(관리 권한 없음), 기본 트랜잭션 읽기 전용,
+#   lootkeeper.events / gamedb.grants·inventory 의 SELECT 외 권한 없음, public 스키마 생성 권한 없음
+# - [검증·클라우드] 두 서버 pg_hba 에 워커 3대에서만 허용하는 규칙 3개씩, 파일 오류 없음, standby 로 계정 복제, 적용 후에도 동기 복제 sync
+# - 기존 앱 계정·데이터·복제 설정은 바꾸지 않음 (setup-db.sh 재실행 없음, reload 만)
+# - 감사 비밀번호는 lk-audit 네임스페이스 Secret 에만 있고 앱 Pod 는 받지 않음
+# - 판정 문구 사이의 psql 안내 줄("Output format is unaligned.", "You are now connected …")은 뺌 (요약)

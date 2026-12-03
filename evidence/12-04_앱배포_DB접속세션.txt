@@ -1,0 +1,57 @@
+# [실행 로그 원문, IP만 가림] 12/4 01:5x KST  앱 배포 직후 확인
+# 실행: 사용자 PC 에서 (VPN 연결). 가림 규칙은 12/3·12/4 증빙과 같음 (<WORKER_n_IP> 는 node-… 이름 순서)
+
+$ bash k8s/deploy.sh apps   (요약: 생성된 자원과 rollout 결과)
+deployment.apps/receiver created
+deployment.apps/dispatcher created
+deployment.apps/status-api created
+deployment.apps/item-server created
+service/receiver created
+service/status-api created
+service/item-server created
+poddisruptionbudget.policy/receiver created
+deployment "receiver" successfully rolled out
+deployment "dispatcher" successfully rolled out
+deployment "status-api" successfully rolled out
+deployment "item-server" successfully rolled out
+
+$ bash k8s/deploy.sh status   (요약: 앱 Pod 만, 시험 Pod 는 뺌)
+pod/dispatcher-…-rtqqv     1/1  Running  0  node-1a237f633e8 (<WORKER_2_IP>)
+pod/dispatcher-…-xm45j     1/1  Running  0  node-1a237f699ed (<WORKER_3_IP>)
+pod/receiver-…-7d6rb       1/1  Running  0  node-1a237f633e8 (<WORKER_2_IP>)
+pod/receiver-…-f5t6d       1/1  Running  0  node-1a237f699ed (<WORKER_3_IP>)
+pod/status-api-…-2x8wx     1/1  Running  0  node-1a237f633e8 (<WORKER_2_IP>)
+pod/status-api-…-6h7qz     1/1  Running  0  node-1a237f699ed (<WORKER_3_IP>)
+pod/item-server-…-8tl7r    1/1  Running  0  node-1a237f633e8 (<WORKER_2_IP>)   (ns game)
+pod/item-server-…-hszmf    1/1  Running  0  node-1a237f5d87d (<WORKER_1_IP>)   (ns game)
+service/receiver     NodePort   80:30080/TCP
+service/status-api   NodePort   80:30081/TCP
+service/item-server  ClusterIP  8080/TCP   (ns game, 외부 노출 없음)
+
+$ curl -s http://<WORKER_1_IP>:30081/status/summary
+{"counts":{"pending":0,"in_flight":0,"delivered":0,"dead":0},"oldest_waiting_seconds":0.0}
+
+$ curl -s -o /dev/null -w '%{http_code}\n' -X POST http://<WORKER_1_IP>:30080/webhooks
+401
+
+$ ssh ubuntu@<DB1_IP> "sudo -u postgres psql -c \"SELECT usename, client_addr, count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND usename <> 'postgres' GROUP BY 1, 2 ORDER BY 1, 2\""
+    usename    | client_addr   | count
+---------------+---------------+-------
+ game_item     | <WORKER_1_IP> |     1
+ game_item     | <WORKER_2_IP> |     1
+ lk_dispatcher | <WORKER_2_IP> |     1
+ lk_dispatcher | <WORKER_3_IP> |     1
+ lk_receiver   | <WORKER_2_IP> |     1
+ lk_receiver   | <WORKER_3_IP> |     1
+ lk_status     | <WORKER_2_IP> |     1
+ lk_status     | <WORKER_3_IP> |     1
+(8 rows)
+
+# 결론 (이번에 직접 확인한 범위)
+# - [실행·클라우드] 앱 4종 각 2개, 8개 Pod 1/1 Running, 재시작 0
+# - [검증·클라우드] 앱 8개 Pod 가 모두 DB 연결을 유지 중이고, DB 가 본 출발지는 Pod 가 뜬 노드 IP 와 정확히 대응
+#   → 워커 3대 모두에서 Pod → DB 접속과 Calico 출발지 주소 변환 확인 (selfcheck 에서 빠졌던 <WORKER_1_IP> 포함)
+# - [실행·클라우드] status-api 가 DB 를 읽어 JSON 응답, 서명 없는 웹훅은 receiver 가 401 로 거부
+# - 각 Deployment 의 2개 Pod 는 서로 다른 노드에 있음. lootkeeper 네임스페이스 Pod 6개는 모두 워커 2·3번에 있고 워커 1번에는 없음
+#   (topologySpread 가 ScheduleAnyway 라 3대 분산을 강제하지 않음). 노드 장애 시험(S1) 전에 배치 재확인
+# - 아직 아님: 서명된 웹훅의 전체 흐름(접수→지급→조회), lb 경유 접속
