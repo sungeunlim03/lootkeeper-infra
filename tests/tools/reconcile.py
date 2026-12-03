@@ -2,13 +2,29 @@
 
 건수만 비교하지 않고 결제 ID별 사용자·상품·수량이 일치하는지 본다.
 사용 예:
-  python reconcile.py --ledger ledger.jsonl --lk-dsn "..." --game-dsn "..."
+  python reconcile.py --ledger ledger.jsonl --lk-dsn "..." --game-dsn "..." [--expect-count 100]
+
+--expect-count N (정상 흐름 시험용): 접수 확인된 이벤트만 보는 기본 판정은 "접수 0건"도 통과할 수 있다.
+그래서 발송·접수·저장·처리 완료·지급 건수가 모두 N 이어야 통과하는 조건을 따로 둔다.
+DB_PASSWORD_FILE 이 있으면 두 DSN 모두 그 비밀번호로 접속한다 (대조 전용 계정 lk_audit 용).
 """
 import argparse
 import json
+import os
 from collections import defaultdict
 
 import psycopg
+
+
+def _connect(dsn):
+    pw_file = os.environ.get("DB_PASSWORD_FILE")
+    if not pw_file:
+        return psycopg.connect(dsn)
+    with open(pw_file, encoding="utf-8") as f:
+        password = f.read().strip()
+    if not password:
+        raise SystemExit(f"비밀번호 파일이 비어 있습니다: {pw_file}")
+    return psycopg.connect(dsn, password=password)
 
 
 def load_ledger(path):
@@ -20,10 +36,10 @@ def reconcile(ledger, lk_dsn, game_dsn, inventory_baseline=None, check_inventory
     """inventory_baseline: 실험 시작 전 인벤토리 {(user,item): qty}. 주면 증가분만 비교한다.
     check_inventory=False: 같은 사용자를 쓰는 다른 묶음과 섞여 있어 인벤토리 비교가 의미 없을 때 끈다."""
     ids = [r["event_id"] for r in ledger]
-    with psycopg.connect(lk_dsn) as c:
+    with _connect(lk_dsn) as c:
         ev = {r[0]: r[1:] for r in c.execute(
             "SELECT event_id, user_id, item_id, qty, status, attempts FROM events WHERE event_id = ANY(%s)", (ids,))}
-    with psycopg.connect(game_dsn) as c:
+    with _connect(game_dsn) as c:
         gr = {r[0]: r[1:] for r in c.execute(
             "SELECT event_id, user_id, item_id, qty FROM grants WHERE event_id = ANY(%s)", (ids,))}
         inv = {(u, i): q for u, i, q in c.execute("SELECT user_id, item_id, qty FROM inventory")}
@@ -86,8 +102,22 @@ def reconcile(ledger, lk_dsn, game_dsn, inventory_baseline=None, check_inventory
 
 
 def snapshot_inventory(game_dsn):
-    with psycopg.connect(game_dsn) as c:
+    with _connect(game_dsn) as c:
         return {(u, i): q for u, i, q in c.execute("SELECT user_id, item_id, qty FROM inventory")}
+
+
+def check_expected(rep, n):
+    """정상 흐름 시험: 모든 단계의 건수가 목표 n 과 같아야 한다 (0건 통과 방지)."""
+    got = {
+        "ledger_events": rep["ledger_events"],          # 결제사가 보낸 서로 다른 이벤트
+        "acked_by_receiver": rep["acked_by_receiver"],  # 2xx 를 받은 이벤트
+        "stored_events": rep["stored_events"],          # 중계 DB 에 저장
+        "delivered": rep["delivered"],                  # 처리 완료(delivered)
+        "granted": rep["granted"],                      # 지급 DB 에 지급 기록
+    }
+    exp = {"target": n, "counts": got, "mismatch": {k: v for k, v in got.items() if v != n}}
+    exp["ok"] = n > 0 and not exp["mismatch"]
+    return exp
 
 
 def main():
@@ -95,8 +125,12 @@ def main():
     ap.add_argument("--ledger", required=True)
     ap.add_argument("--lk-dsn", required=True)
     ap.add_argument("--game-dsn", required=True)
+    ap.add_argument("--expect-count", type=int, help="정상 흐름 시험: 모든 단계 건수가 이 값이어야 통과")
     a = ap.parse_args()
     rep = reconcile(load_ledger(a.ledger), a.lk_dsn, a.game_dsn)
+    if a.expect_count is not None:
+        rep["expectation"] = check_expected(rep, a.expect_count)
+        rep["ok"] = rep["ok"] and rep["expectation"]["ok"]
     print(json.dumps(rep, ensure_ascii=False, indent=2))
     raise SystemExit(0 if rep["ok"] else 1)
 

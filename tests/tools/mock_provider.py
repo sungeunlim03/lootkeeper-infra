@@ -5,7 +5,8 @@
 이 기록이 대조(reconcile.py)의 기준이 된다.
 
 사용 예:
-  python mock_provider.py --url http://127.0.0.1:18081 --secret $SECRET --count 100 --ledger ledger.jsonl
+  python mock_provider.py --url http://127.0.0.1:18081 --secret-file webhook.secret --count 100 --ledger ledger.jsonl --unique-users
+  (--secret 은 로컬 테스트용. 클라우드에서는 명령 인자에 키가 남지 않도록 --secret-file 을 쓴다)
 """
 import argparse
 import json
@@ -25,13 +26,16 @@ from lootkeeper.common import sign  # noqa: E402
 ITEMS = ["gem_pack_100", "skin_dragon", "booster_xp", "starter_bundle"]
 
 
-def make_events(count, prefix=None, game_id="game-a"):
+def make_events(count, prefix=None, game_id="game-a", unique_users=False):
+    """event_id 는 실행마다 새 접두어라 이전 실행과 겹치지 않는다.
+    unique_users=True 면 사용자 ID 에도 접두어를 붙여, 인벤토리 대조가 이전 실행분과 섞이지 않게 한다."""
     prefix = prefix or uuid.uuid4().hex[:8]
+    user_tag = f"{prefix}_" if unique_users else ""
     return [
         {
             "event_id": f"pay_{prefix}_{i:06d}",
             "game_id": game_id,
-            "user_id": f"user_{random.randint(1, max(1, count // 3)):05d}",
+            "user_id": f"user_{user_tag}{random.randint(1, max(1, count // 3)):05d}",
             "item_id": random.choice(ITEMS),
             "qty": random.choice([1, 1, 1, 2, 5]),
         }
@@ -94,17 +98,35 @@ def write_ledger(path, results):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", required=True)
-    ap.add_argument("--secret", required=True)
+    key = ap.add_mutually_exclusive_group(required=True)
+    key.add_argument("--secret", help="서명 키 (로컬 테스트용)")
+    key.add_argument("--secret-file", help="서명 키 파일 (첫 줄, 쉼표로 여러 개면 첫 번째 = 현재 키)")
     ap.add_argument("--count", type=int, default=100)
     ap.add_argument("--dup", type=int, default=1)
     ap.add_argument("--concurrency", type=int, default=20)
     ap.add_argument("--max-duration", type=float, default=120)
     ap.add_argument("--ledger", default="ledger.jsonl")
+    ap.add_argument("--prefix", help="event_id 접두어 (없으면 무작위)")
+    ap.add_argument("--unique-users", action="store_true", help="사용자 ID 에도 실행 접두어를 붙임")
     a = ap.parse_args()
-    res = send_events(a.url, a.secret, make_events(a.count), a.dup, a.concurrency, a.max_duration)
+    if a.secret_file:
+        with open(a.secret_file, encoding="utf-8") as f:
+            secret = f.read().strip().split(",")[0].strip()
+        if not secret:
+            raise SystemExit("서명 키 파일이 비어 있습니다")
+    else:
+        secret = a.secret
+    prefix = a.prefix or uuid.uuid4().hex[:8]
+    t0 = time.time()
+    res = send_events(a.url, secret, make_events(a.count, prefix, unique_users=a.unique_users),
+                      a.dup, a.concurrency, a.max_duration)
     write_ledger(a.ledger, res)
     acked = sum(r["acked"] for r in res.values())
-    print(json.dumps({"sent_events": len(res), "acked": acked, "not_acked": len(res) - acked}))
+    lat = sorted(l for r in res.values() for l in r["latencies"])
+    p95 = lat[int(len(lat) * 0.95) - 1] if lat else None
+    print(json.dumps({"prefix": prefix, "sent_events": len(res), "acked": acked, "not_acked": len(res) - acked,
+                      "requests": len(lat), "send_seconds": round(time.time() - t0, 2),
+                      "latency_p95_ms": round(p95 * 1000, 1) if p95 else None}))
 
 
 if __name__ == "__main__":

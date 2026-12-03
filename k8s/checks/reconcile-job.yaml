@@ -1,0 +1,36 @@
+# 정상 흐름 대조 Job (lk-audit 네임스페이스, 읽기 전용 감사 계정)
+# - ConfigMap e2e-RUN_ID 에 reconcile.py 와 결제사 발송 기록(ledger.jsonl)을 담아 붙인다
+# - target_session_attrs=primary: lk_audit 은 기본 트랜잭션이 읽기 전용이라 read-write 조건으로는 접속 대상을 못 찾는다
+# - RUN_ID·IMAGE_REF·EXPECT 는 reconcile.sh 가 채움
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: reconcile-RUN_ID
+  namespace: lk-audit
+  labels: {lk-check: reconcile, run: "RUN_ID"}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {lk-check: reconcile}
+    spec:
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: reconcile
+          image: IMAGE_REF
+          command: ["python", "/e2e/reconcile.py", "--ledger", "/e2e/ledger.jsonl",
+                    "--lk-dsn", "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_audit target_session_attrs=primary connect_timeout=5",
+                    "--game-dsn", "host=$(DB_HOSTS) port=5432 dbname=gamedb user=lk_audit target_session_attrs=primary connect_timeout=5",
+                    "--expect-count", "EXPECT"]
+          env:
+            - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
+            - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
+          volumeMounts:
+            - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
+            - {name: e2e, mountPath: /e2e, readOnly: true}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumes:
+        - {name: db-password, secret: {secretName: lk-audit-db, defaultMode: 0440}}
+        - {name: e2e, configMap: {name: e2e-RUN_ID}}

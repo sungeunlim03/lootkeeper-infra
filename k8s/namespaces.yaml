@@ -9,3 +9,9 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: game
+---
+# lk-audit: 대조 Job 전용. 감사 계정(lk_audit) 비밀번호는 이 네임스페이스에만 둔다 (앱 Pod 는 받지 않음)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lk-audit

@@ -68,3 +68,13 @@ python3 -u tests/local/test_k8s_scripts.py
 ```
 - K1 워커 0대 → 실패, K2 2대(기대 3대) → 실패, K3 3대 모두 성공 → 통과, K4 3대 중 1대 실패 → 실패
 - 워커 수 검사를 뺀 예전 스크립트는 K1·K2 를 통과(종료 코드 0)로 끝냄을 확인
+
+## 감사 계정·정상 흐름 대조 판정 시험 (12/4 추가)
+```bash
+python3 -u tests/local/test_audit_reconcile.py
+```
+- A1~A4: `config/db/audit-role.sql` 적용 후 `audit-verify.sql` 9항목 통과, 두 번 적용해도 같음, lk_audit 쓰기 거부, 권한을 넓히면 f 로 잡음
+- R1~R5: `reconcile.py --expect-count N` 은 발송·접수·저장·처리 완료·지급 건수가 모두 N 일 때만 통과. 발송 0건·접수 0건·지급 1건 누락·접수 N-1건은 실패
+  (R3: 기존 판정만 쓰면 접수 0건이 ok=true 로 통과함을 함께 기록)
+- M1: 발송 도구가 서명 키 파일로 서명하고, 사용자 ID 에 실행 접두어를 붙임
+- 건수 검사를 빼면 R2·R3 이 실패로 잡힘 (12/4 확인)

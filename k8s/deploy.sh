@@ -55,7 +55,7 @@ case "$STEP" in
     sync_manifests
     "${SSH[@]}" "kubectl apply -f ~/lk-k8s/namespaces.yaml"
     echo "== DB 주소 ConfigMap (terraform output 의 db-1, db-2)"
-    for ns in lootkeeper game; do
+    for ns in lootkeeper game lk-audit; do
       "${SSH[@]}" "kubectl -n $ns create configmap lk-db --from-literal=hosts=$HOSTS --dry-run=client -o yaml | kubectl apply -f - >/dev/null && echo '  ConfigMap $ns/lk-db 적용'"
     done
     echo "== 앱별 Secret (각 앱은 자기 비밀번호만 받는다)"
@@ -64,6 +64,12 @@ case "$STEP" in
     put_secret lootkeeper lk-status-db     password "$STATUS_PW"
     put_secret game       game-item-db     password "$ITEM_PW"
     put_secret lootkeeper lk-webhook       secrets  "$WEBHOOK_SECRET"
+    # 감사 계정은 config/db/add-audit-role.sh 를 적용한 뒤에만 있다. 대조 Job 네임스페이스에만 둔다
+    if [ -n "${AUDIT_PW:-}" ]; then
+      put_secret lk-audit lk-audit-db      password "$AUDIT_PW"
+    else
+      echo "  (AUDIT_PW 없음: lk-audit/lk-audit-db 는 add-audit-role.sh 적용 후 prepare 를 다시 실행하면 생김)"
+    fi
     echo "== 확인 (값은 출력하지 않고 이름과 키 이름만)"
     "${SSH[@]}" "bash ~/lk-k8s/checks/list-secrets.sh"
     ;;
