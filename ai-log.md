@@ -104,4 +104,5 @@
 - 1차(#1): trivy 37건(HIGH 이상 0). terraform validate 실패 — 잠금 파일에 macOS 용 h1 해시만 있어 Linux 에서 provider 확인 실패. 사용자 Mac 의 validate 는 통과해 드러나지 않던 재현성 문제 → `terraform providers lock` 으로 linux_amd64 해시 추가
 - 조치: 자원 requests/limits 24건·seccomp 2건 수정, KSV-0013(자리표시자 image) 10건·DS-0026(HEALTHCHECK) 1건 예외. KSV-0013 예외가 진짜 :latest 를 가릴 수 있어 "k8s image 는 IMAGE_REF 만" 검사를 따로 추가. 판정 기준을 HIGH 이상 → 예외 밖 전 심각도로 강화
 - 확인(CI): 2차(#2) 두 작업 통과·발견 0. 결함 5종 브랜치 모두 기대한 작업에서 실패, m2·m3·m5 는 실패 단계까지 확인(m5 는 trivy 판정이 못 잡는 경우를 자리표시자 검사가 잡음) — `evidence/12-04_정적분석_2차_CI검증.txt`
+- 교차 검토 반영: (1) 결과 보고에서 "5개 모두 기대한 곳에서 실패"라고 넓게 말함 → 단계까지 본 것(m2·m3·m5)과 작업 단위만 본 것(m1·m4)을 구분. m4 는 새 Pod 에 privileged 외 결함도 있어 시험이 한 가지 원인으로 분리되지 않았음(AI 시험 설계 실수) → "예외 밖 발견을 차단"까지만 주장. (2) image 검사는 줄 단위 정규식이라 흐름 표기를 놓칠 수 있고, Redis 등 다른 이미지를 막음 → Redis 추가 때 YAML 파싱 + 승인 digest 허용으로 교체 예정
 - 확인(클라우드): 바뀐 시험 매니페스트로 pull-test 3/3, selfcheck 4계정 통과

@@ -17,14 +17,17 @@
 | #3 m1-fmt (c796215) | outputs.tf 정렬 깨기 | 실패 | terraform 작업 실패 (작업 단위로 확인. fmt 는 첫 검사 단계) | trivy ✓ |
 | #4 m2-validate (eed2971) | 선언 안 한 변수 참조 | 실패 | terraform validate ✗ (fmt·init ✓) — "Reference to undeclared input variable", 단계 화면 확인 | trivy ✓ |
 | #5 m3-tflint (7f0cce8) | 쓰지 않는 변수 | 실패 | tflint ✗ (fmt·init·validate ✓) — terraform_unused_declarations, 종료 코드 2, 단계 화면 확인 | trivy ✓ |
-| #6 m4-trivy (6254486) | privileged 컨테이너 Pod | 실패 | trivy 작업 실패 (작업 단위로 확인. 앞 단계는 결함과 무관) | terraform ✓ |
+| #6 m4-trivy (6254486) | privileged 컨테이너 Pod (자원 제한·seccomp 등도 없는 새 매니페스트) | 실패 | trivy 작업 실패 (작업 단위로 확인). 새 Pod 에 privileged 외 발견도 함께 있어 "예외 밖 발견이 있는 매니페스트를 차단"까지만 말할 수 있음. privileged(KSV-0017) 발견 자체는 로그로 확인하지 않음 | terraform ✓ |
 | #7 m5-image (a090d94) | pull-test image 를 :latest 로 | 실패 | image 자리표시자 검사 ✗ — "IMAGE_REF 를 쓰는 image 줄: 9 개", 위반 줄 출력. trivy 판정은 실행 안 됨. 단계 화면 확인 | terraform ✓ |
   m5 의 의미: 이 파일은 KSV-0013 예외 경로라 trivy 판정만으로는 :latest 를 잡지 못한다. 예외가 만든 빈틈을 별도 검사가 막는 것을 확인
   m3 의 의미: tflint 는 Warning 수준 발견에도 종료 코드 2 로 실패시킨다 (판정 기준 = 발견 0건)
 
 ## 이 기록으로 말할 수 있는 범위
   - main 의 Terraform·k8s 매니페스트·Dockerfile 은 fmt·validate·tflint(규칙 전체)·trivy(예외 2종 제외 전 심각도) 기준으로 발견 0
-  - 결함 5종이 각각 기대한 작업에서 실패 (3종은 단계까지, 2종은 작업 단위로 확인)
+  - 결함 5종이 각각 기대한 작업에서 실패. m2·m3·m5 는 기대한 단계에서 실패함을 확인, m1·m4 는 작업 단위로만 확인
   범위 밖: trivy 에 CloudStack 규칙이 없어 Terraform 자원 설정(보안 그룹 등)은 자동 검사 대상이 아님 → 설계 9장 표·ufw 연결 시험으로 확인.
           config/ 의 셸 스크립트·Nginx·PostgreSQL 설정, 앱 Python 코드, 이미지 취약점(trivy image)은 이 CI 범위 밖.
           검사 규칙 미적재(검사 항목 0) 때 실패하는 장치는 넣었으나 일부러 일으켜 보지는 않음
+          image 자리표시자 검사의 한계(12/4 교차 검토): 줄 단위 정규식이라 한 줄 흐름 표기({name: c, image: x:latest})나
+          따옴표 표기는 검사 대상에서 빠지거나 막힘. 또 모든 image 가 IMAGE_REF 여야 해서 Redis·모니터링 이미지를 넣으면
+          정상 이미지도 막힘 → 그 작업 때 YAML 을 파싱해 "앱 자리표시자 또는 승인한 digest 고정 이미지"만 허용하도록 바꿀 것
