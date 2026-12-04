@@ -1,8 +1,10 @@
 # 인프라 코드 정적 분석 (Terraform·쿠버네티스 매니페스트·Dockerfile)
 # - terraform fmt -check, init(-backend=false, 잠금 파일 그대로), validate
 # - tflint (terraform 규칙 전체 preset, terraform/.tflint.hcl)
-# - trivy config: 전체 결과는 실행 요약에 남기고, HIGH·CRITICAL 이 하나라도 있으면 실패
+# - trivy config: 전체 결과는 실행 요약에 남기고, 발견 사항이 하나라도 있으면(심각도 무관) 실패
 #   예외는 .trivyignore.yaml 에 규칙 ID·대상·사유·만료일을 적은 것만 인정
+#   검사 규칙은 바이너리 내장판(--skip-check-update). 로그의 "Falling back to embedded checks" ERROR 줄은 이 때문이며 정상
+# - 잘못 통과 방지: 검사한 파일 종류·검사 항목 수가 0 이면 실패, k8s image 는 IMAGE_REF 자리표시자만 허용
 # 공급망 보호
 # - 외부 action 은 커밋 SHA 로 고정 (태그는 다시 가리킬 수 있음: 2026-03 trivy-action 태그 변조 사건)
 # - tflint·trivy 바이너리는 버전 고정 + SHA-256 고정값으로 확인한 뒤에만 실행
@@ -111,9 +113,28 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           cat trivy-all.txt
 
-      - name: trivy 판정 (HIGH·CRITICAL 이 있으면 실패)
+      - name: 잘못 통과 방지 (검사가 실제로 돌았는지)
+        run: |
+          for t in kubernetes dockerfile; do
+            n=$(jq --arg t "$t" '[.Results[]? | select(.Type==$t) | (.MisconfSummary.Successes // 0) + (.MisconfSummary.Failures // 0)] | add // 0' trivy.json)
+            echo "$t 검사 항목 수: $n"
+            [ "$n" -gt 0 ] || { echo "실패: $t 파일을 검사하지 못함 (검사 항목 0)"; exit 1; }
+          done
+          jq -e '[.Results[]? | select(.Type=="terraform")] | length > 0' trivy.json >/dev/null \
+            || { echo "실패: terraform 을 검사 대상으로 찾지 못함"; exit 1; }
+
+      - name: image 자리표시자 검사 (KSV-0013 예외가 진짜 태그를 가리지 않도록)
+        run: |
+          bad=$(grep -rnE '^[[:space:]]*(-[[:space:]]*)?image:' k8s | grep -vE 'image:[[:space:]]*IMAGE_REF[[:space:]]*$' || true)
+          n=$(grep -rcE '^[[:space:]]*(-[[:space:]]*)?image:[[:space:]]*IMAGE_REF[[:space:]]*$' k8s | awk -F: '{s+=$2} END {print s+0}')
+          echo "IMAGE_REF 를 쓰는 image 줄: $n 개"
+          [ "$n" -gt 0 ] || { echo "실패: image 줄을 찾지 못함"; exit 1; }
+          [ -z "$bad" ] || { echo "실패: k8s 의 image 는 IMAGE_REF 만 허용 (배포 스크립트가 digest 로 채움)"; echo "$bad"; exit 1; }
+
+      - name: trivy 판정 (예외 파일 밖의 발견 사항이 하나라도 있으면 실패)
         run: |
           IGN=""; [ -f .trivyignore.yaml ] && IGN="--ignorefile .trivyignore.yaml"
+          [ -f .trivyignore.yaml ] && { echo "### 예외 목록 (.trivyignore.yaml)"; echo '```yaml'; cat .trivyignore.yaml; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           "$RUNNER_TEMP/bin/trivy" config --skip-check-update --skip-version-check \
             --cache-dir "$RUNNER_TEMP/trivy-cache" $IGN \
-            --severity HIGH,CRITICAL --exit-code 1 .
+            --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 .

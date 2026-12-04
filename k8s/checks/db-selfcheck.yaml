@@ -30,6 +30,7 @@ spec:
             - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
             - {name: SELFCHECK_REQUIRE, value: "SELFCHECK_REQUIRE_VALUE"}
           volumeMounts: [{name: db-password, mountPath: /var/run/lk/db, readOnly: true}, {name: db-ca, mountPath: /var/run/lk/ca, readOnly: true}]
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: 500m, memory: 256Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
       volumes: [{name: db-password, secret: {secretName: lk-receiver-db, defaultMode: 0440}}, {name: db-ca, configMap: {name: lk-db-ca}}]
 ---
@@ -61,6 +62,7 @@ spec:
             - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
             - {name: SELFCHECK_REQUIRE, value: "SELFCHECK_REQUIRE_VALUE"}
           volumeMounts: [{name: db-password, mountPath: /var/run/lk/db, readOnly: true}, {name: db-ca, mountPath: /var/run/lk/ca, readOnly: true}]
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: 500m, memory: 256Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
       volumes: [{name: db-password, secret: {secretName: lk-dispatcher-db, defaultMode: 0440}}, {name: db-ca, configMap: {name: lk-db-ca}}]
 ---
@@ -92,6 +94,7 @@ spec:
             - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
             - {name: SELFCHECK_REQUIRE, value: "SELFCHECK_REQUIRE_VALUE"}
           volumeMounts: [{name: db-password, mountPath: /var/run/lk/db, readOnly: true}, {name: db-ca, mountPath: /var/run/lk/ca, readOnly: true}]
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: 500m, memory: 256Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
       volumes: [{name: db-password, secret: {secretName: lk-status-db, defaultMode: 0440}}, {name: db-ca, configMap: {name: lk-db-ca}}]
 ---
@@ -123,5 +126,6 @@ spec:
             - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
             - {name: SELFCHECK_REQUIRE, value: "SELFCHECK_REQUIRE_VALUE"}
           volumeMounts: [{name: db-password, mountPath: /var/run/lk/db, readOnly: true}, {name: db-ca, mountPath: /var/run/lk/ca, readOnly: true}]
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: 500m, memory: 256Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
       volumes: [{name: db-password, secret: {secretName: game-item-db, defaultMode: 0440}}, {name: db-ca, configMap: {name: lk-db-ca}}]

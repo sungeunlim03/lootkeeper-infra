@@ -1,0 +1,37 @@
+# [CI 실행 기록 요약본] 12/4 14:13 KST  iac-check #1 (커밋 2fafbe2) — 정적 분석 1차 결과와 조치 계획
+# 출처: GitHub Actions 실행 로그·실행 요약(사용자 제공). trivy 상세 설명 문단은 빼고 규칙·대상·심각도만 남김
+
+## terraform 작업: 실패 (validate 단계)
+  fmt -check: 통과 (차이 없음)
+  init -backend=false -lockfile=readonly: 통과 (registry 에서 cloudstack 0.5.0 내려받음, zh: 해시로 확인)
+  validate: 실패
+    Error: registry.terraform.io/cloudstack/cloudstack: the cached package for registry.terraform.io/cloudstack/cloudstack 0.5.0
+    (in .terraform/providers) does not match any of the checksums recorded in the dependency lock file
+  tflint: 앞 단계 실패로 실행 안 됨
+  원인: 잠금 파일에 h1: 해시가 macOS arm64 용 하나뿐. linux_amd64 로 설치된 provider 폴더의 h1: 값이 없고,
+        -lockfile=readonly 라 init 이 새 해시를 적어 넣지 못함 → 다른 OS(CI·다른 PC)에서는 재현이 막혀 있었음
+  사용자 Mac 의 validate 는 "Success" (같은 OS 라 문제가 드러나지 않음)
+
+## trivy 작업: 통과 (당시 판정 기준 HIGH·CRITICAL 0건), 발견 37건
+  검사 대상 7개: app/Dockerfile 1 · k8s/apps.yaml 4 · k8s/checks/db-selfcheck.yaml 20 · k8s/checks/pull-test.yaml 7
+                 k8s/checks/reconcile-job.yaml 5 · k8s/namespaces.yaml 0 · terraform 0
+  심각도: CRITICAL 0 · HIGH 0 · MEDIUM 11 · LOW 26
+  검사 규칙: 바이너리 내장판 (로그의 "Falling back to embedded checks" 는 --skip-check-update 때문)
+  terraform 0건의 의미: trivy 에 CloudStack 전용 규칙이 없어 "안전 확인"이 아니라 "검사할 규칙 없음"에 가까움
+
+  MEDIUM  KSV-0013  k8s/apps.yaml (4), db-selfcheck.yaml (4), pull-test.yaml (1), reconcile-job.yaml (1)   image 태그 없음(:latest 취급)
+  MEDIUM  KSV-0104  k8s/checks/pull-test.yaml   seccomp 프로필 없음
+  LOW     KSV-0030  k8s/checks/pull-test.yaml   seccomp RuntimeDefault 없음
+  LOW     KSV-0011/0015/0016/0018  db-selfcheck.yaml (4×4), pull-test.yaml (4), reconcile-job.yaml (4)   CPU·메모리 requests/limits 없음
+  LOW     DS-0026   app/Dockerfile              HEALTHCHECK 없음
+
+## 조치 (2차 실행에서 확인)
+| 발견 | 조치 | 종류 |
+|---|---|---|
+| validate 실패 (잠금 파일) | `terraform providers lock -platform=darwin_arm64 -platform=linux_amd64` 로 두 OS 해시 기록 | 수정 |
+| KSV-0104·0030 pull-test seccomp | Pod securityContext 에 seccompProfile RuntimeDefault (다른 Job 과 같게) | 수정 |
+| KSV-0011·0015·0016·0018 시험 Job 자원 | requests cpu 50m·mem 128Mi, limits cpu 500m·mem 256Mi (대조 Job 은 512Mi) | 수정 |
+| KSV-0013 image 태그 | 예외. image 는 자리표시자 IMAGE_REF, 배포 스크립트가 digest 고정 주소만 허용(형식 다르면 중단). 예외가 진짜 태그를 가리지 않도록 CI 에 "k8s image 는 IMAGE_REF 만" 검사 추가 | 예외+보완 검사 |
+| DS-0026 HEALTHCHECK | 예외. 쿠버네티스는 Docker HEALTHCHECK 를 쓰지 않고 매니페스트의 probe 로 상태 확인 | 예외 |
+  예외는 .trivyignore.yaml 에 규칙·대상·사유·만료일(2027-06-30)로 기록
+  판정 기준 강화: 예외 밖 발견 사항은 심각도와 상관없이 실패. 검사 항목 수 0(규칙 미적재)·terraform 미검출이면 실패

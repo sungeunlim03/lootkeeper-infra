@@ -1,0 +1,24 @@
+# trivy config 예외 목록. 여기 없는 발견 사항은 심각도와 상관없이 CI 를 실패시킨다 (.github/workflows/iac.yml).
+# 예외마다 규칙 ID · 대상 파일 · 사유 · 만료일을 적는다. 만료일이 지나면 예외가 풀려 다시 실패하므로 그때 다시 판단한다.
+misconfigurations:
+  - id: KSV-0013
+    paths:
+      - "k8s/apps.yaml"
+      - "k8s/checks/db-selfcheck.yaml"
+      - "k8s/checks/pull-test.yaml"
+      - "k8s/checks/reconcile-job.yaml"
+    statement: >-
+      매니페스트의 image 는 자리표시자 IMAGE_REF 이고, 배포 스크립트가 digest 고정 주소
+      (ghcr.io/<owner>/lootkeeper@sha256:<64자리>) 로 바꿔 넣는다. 형식이 다르면 배포 전에 중단한다
+      (k8s/deploy.sh, tests/cloud/e2e_roundtrip.sh, 12/4 자리표시자 입력 사고 때 실제로 중단됨).
+      이 예외가 진짜 :latest 를 가리지 않도록, CI 의 "image 자리표시자 검사" 단계가
+      k8s/ 의 모든 image 값이 IMAGE_REF 인지 따로 확인한다.
+    expired_at: 2027-06-30
+  - id: DS-0026
+    paths:
+      - "app/Dockerfile"
+    statement: >-
+      Docker HEALTHCHECK 는 쿠버네티스가 사용하지 않는다. receiver·status-api·item-server 는
+      매니페스트의 readinessProbe·livenessProbe(/healthz) 로 상태를 본다. dispatcher 는 HTTP 가 없는
+      작업자라 프로세스가 끝나면 재시작되는 것에 의존한다 (설계 문서 5장).
+    expired_at: 2027-06-30

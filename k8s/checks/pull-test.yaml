@@ -9,10 +9,11 @@ metadata:
 spec:
   nodeName: NODE_NAME
   restartPolicy: Never
-  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001}
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
   containers:
     - name: t
       image: IMAGE_REF
       imagePullPolicy: Always
       command: ["python", "-c", "import lootkeeper.common, lootkeeper.selfcheck; print('pull ok')"]
+      resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: 500m, memory: 256Mi}}
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
