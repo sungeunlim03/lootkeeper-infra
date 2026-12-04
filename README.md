@@ -23,6 +23,15 @@
 | ai-log.md | AI 활용 기록 |
 | THIRD_PARTY.md | 오픈소스 이름·버전·라이선스·출처 |
 
+## 자동 검사 (GitHub Actions)
+| 워크플로 | 언제 | 하는 일 |
+|---|---|---|
+| `image` | main 의 `app/` 변경 | 앱 이미지 빌드(linux/amd64) → GHCR, 배포용 digest 를 실행 요약에 남김 |
+| `iac-check` | `terraform/`·`k8s/`·`app/Dockerfile` 변경 (모든 브랜치) | terraform fmt·validate, tflint, trivy config. 예외(`.trivyignore.yaml`) 밖 발견이 하나라도 있으면 실패 |
+
+- 외부 action 은 커밋 SHA, tflint·trivy 는 버전과 SHA-256 으로 고정한다. 토큰 권한은 읽기만, 비밀 값은 쓰지 않는다
+- 검사가 실제로 실패시키는지는 `bash tests/ci/ci-mutation.sh` 로 확인한다 (결함 1개씩 넣은 브랜치 5개, 끝나면 `--cleanup`)
+
 ## 처음부터 구축하는 순서
 
 사용자 PC(VPN 연결)에서 실행한다. 바꾸는 스크립트는 인자 없이 실행하면 바꿀 내용만 보여 주고(plan), `--apply` 를 붙여야 적용하며, 적용 뒤 자동 판정한다.

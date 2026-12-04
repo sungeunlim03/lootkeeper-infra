@@ -1,0 +1,30 @@
+# [CI 실행 기록 요약본] 12/4 14:20~14:43 KST  iac-check 2차(조치 후) 통과와 잘못 통과 방지 시험
+# 출처: GitHub Actions 화면(캡처 evidence/12-04_CI_*.png). 내부 IP 없음
+# 1차 결과와 조치 계획: evidence/12-04_정적분석_1차.txt
+
+## 2차 실행: iac-check #2 (커밋 b17a755, main) — 두 작업 모두 통과
+  terraform: fmt ✓ · init ✓ · validate ✓ (잠금 파일에 linux_amd64 h1 해시 추가 후) · tflint ✓ "발견 0건" (preset all)
+  trivy 0.77.0 (내장 규칙, 예외 파일 .trivyignore.yaml): 검사 파일 7개, 예외 밖 발견 CRITICAL 0 · HIGH 0 · MEDIUM 0 · LOW 0 · UNKNOWN 0
+  1차 37건 → 수정 26건(자원 requests/limits 24, seccomp 2) + 예외 11건(KSV-0013 10, DS-0026 1) = 0건
+  캡처: 12-04_CI_2차_요약.png, 12-04_CI_2차_trivy표.png
+  함께 확인(클라우드): 자원·seccomp 를 넣은 시험 매니페스트로 pull-test 워커 3/3, selfcheck(verify-full,hostssl) 4계정 통과.
+                      대조 Job(reconcile-job.yaml, 메모리 제한 512Mi)은 다음 정상 흐름 시험에서 확인 예정
+
+## 잘못 통과 방지 시험: 결함 1개씩 넣은 브랜치 5개 (tests/ci/ci-mutation.sh, 기준 커밋 69f0b2f)
+  브랜치마다 main 에서 따로 만들어 결함이 섞이지 않게 함. 이미지 빌드는 main 전용이라 실행되지 않음. 확인 후 브랜치 삭제(--cleanup)
+| 실행 | 넣은 결함 | 결과 | 실패 단계 (확인 수준) | 다른 작업 |
+|---|---|---|---|---|
+| #3 m1-fmt (c796215) | outputs.tf 정렬 깨기 | 실패 | terraform 작업 실패 (작업 단위로 확인. fmt 는 첫 검사 단계) | trivy ✓ |
+| #4 m2-validate (eed2971) | 선언 안 한 변수 참조 | 실패 | terraform validate ✗ (fmt·init ✓) — "Reference to undeclared input variable", 단계 화면 확인 | trivy ✓ |
+| #5 m3-tflint (7f0cce8) | 쓰지 않는 변수 | 실패 | tflint ✗ (fmt·init·validate ✓) — terraform_unused_declarations, 종료 코드 2, 단계 화면 확인 | trivy ✓ |
+| #6 m4-trivy (6254486) | privileged 컨테이너 Pod | 실패 | trivy 작업 실패 (작업 단위로 확인. 앞 단계는 결함과 무관) | terraform ✓ |
+| #7 m5-image (a090d94) | pull-test image 를 :latest 로 | 실패 | image 자리표시자 검사 ✗ — "IMAGE_REF 를 쓰는 image 줄: 9 개", 위반 줄 출력. trivy 판정은 실행 안 됨. 단계 화면 확인 | terraform ✓ |
+  m5 의 의미: 이 파일은 KSV-0013 예외 경로라 trivy 판정만으로는 :latest 를 잡지 못한다. 예외가 만든 빈틈을 별도 검사가 막는 것을 확인
+  m3 의 의미: tflint 는 Warning 수준 발견에도 종료 코드 2 로 실패시킨다 (판정 기준 = 발견 0건)
+
+## 이 기록으로 말할 수 있는 범위
+  - main 의 Terraform·k8s 매니페스트·Dockerfile 은 fmt·validate·tflint(규칙 전체)·trivy(예외 2종 제외 전 심각도) 기준으로 발견 0
+  - 결함 5종이 각각 기대한 작업에서 실패 (3종은 단계까지, 2종은 작업 단위로 확인)
+  범위 밖: trivy 에 CloudStack 규칙이 없어 Terraform 자원 설정(보안 그룹 등)은 자동 검사 대상이 아님 → 설계 9장 표·ufw 연결 시험으로 확인.
+          config/ 의 셸 스크립트·Nginx·PostgreSQL 설정, 앱 Python 코드, 이미지 취약점(trivy image)은 이 CI 범위 밖.
+          검사 규칙 미적재(검사 항목 0) 때 실패하는 장치는 넣었으나 일부러 일으켜 보지는 않음

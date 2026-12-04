@@ -1,4 +1,4 @@
-# 02. 인프라 설계 (v0.2.5)
+# 02. 인프라 설계 (v0.2.6)
 
 > 상태 표시: **[작성]** 문서·코드만 있음 · **[실행]** 실제로 돌려 동작 확인 · **[검증]** 장애를 주입해 대응까지 확인.
 > 로컬 검증과 클라우드 검증은 따로 표시한다. 구성도와 실제 Terraform·매니페스트가 다르면 이 문서를 먼저 고친다.
@@ -12,6 +12,7 @@
 | v0.2.2 | 검토 반영: dispatcher 처리 중 DB 오류 처리, T5를 '장애 전 접수분 보존' 검증으로 변경, T6·T7 추가, 동기 복제 대기 결론의 범위를 좁힘 |
 | v0.2.4 | 12/4 lb(Nginx)·호스트 방화벽(ufw) 적용과 9장 확인 상태 |
 | v0.2.5 | 12/4 DB TLS 클라우드 적용(서버 인증서·복제 verify-full·앱 verify-full·hostssl) |
+| v0.2.6 | 12/4 인프라 코드 정적 분석 CI(iac-check)와 잘못 통과 방지 시험 |
 | v0.2.3 | 12/4 클라우드 앱 배포 준비: 이미지(GHCR, digest 고정), 비밀 값은 Secret 파일로 전달(DB_PASSWORD_FILE), Pod 안 DB 점검 결과 (12장) |
 
 ## 1. 환경 제약 (Solid Cloud)
@@ -283,7 +284,7 @@ v0.1의 "30,000건을 100건/초로 5분" 계산은 (1) 1분 피크를 10분 내
 ## 12. 클라우드 환경 확인 (12/3)
 증거(실행 로그 요약본): `evidence/12-03_terraform_apply_1단계_클러스터.txt`, `evidence/12-03_클러스터_확인.txt`
 
-> 확인 범위: 클러스터 생성·접속·노드 준비 상태(12/3), 이미지 pull·Pod 의 DB 접속·권한, 장애 없는 정상 흐름 100건(12/4)까지. lb 경유, 장애 대응, 부하, 정적 분석, destroy → apply 재현성은 아직 검증하지 않았다.
+> 확인 범위: 클러스터 생성·접속·노드 준비 상태(12/3), 이미지 pull·Pod 의 DB 접속·권한, 장애 없는 정상 흐름 100건, lb·ufw·TLS, 정적 분석 CI(12/4)까지. 장애 대응, 부하, destroy → apply 재현성은 아직 검증하지 않았다.
 
 - [x] CKS control 1 + worker 3 생성: **[실행·클라우드]** Terraform apply 4분 3.6초, 4노드 Ready (Kubernetes v1.32.5, Debian 11, containerd 1.7.18)
 - [x] StorageClass: **없음** → 클러스터 안 DB(StatefulSet)는 영구 볼륨을 자동으로 받을 수 없음. DB는 VM 배치 유지 (8-3)
@@ -307,6 +308,7 @@ v0.1의 "30,000건을 100건/초로 5분" 계산은 (1) 1분 피크를 10분 내
 - [x] lb(Nginx): **[검증·클라우드]** 경로 분리·워커 3대 분산, lb 경유 정상 흐름 100건 통과 (`tests/cloud/results/1204-120603`)
 - [x] 호스트 방화벽(ufw): **[검증·클라우드]** 적용 전 열려 있던 7개 경로 차단, 허용 5개 유지, 적용 후 selfcheck·정상 흐름 100건 통과 (`tests/cloud/results/1204-121202`). NodePort 직접 접근은 남는 위험
 - [x] lb TLS: **[검증·클라우드]** 443 TLS 1.2·1.3, https 경유 정상 흐름 100건 통과 (`evidence/12-04_lb_TLS_적용.txt`, `tests/cloud/results/1204-122943`). 적용 실패 시 전체 복원은 [검증·로컬]
+- [x] 정적 분석 CI: **[검증·CI]** `.github/workflows/iac.yml`(iac-check) — terraform fmt·validate, tflint(규칙 전체), trivy config(예외 밖 발견은 심각도 무관 실패). 1차 37건(+ 잠금 파일이 macOS 해시만 있어 Linux 에서 validate 실패) → 수정 26·예외 11(`.trivyignore.yaml`, 사유·만료일) → 2차 0건. 결함 5종을 하나씩 넣은 브랜치가 모두 기대한 작업에서 실패(3종은 단계까지 확인) (`evidence/12-04_정적분석_1차.txt`, `evidence/12-04_정적분석_2차_CI검증.txt`). CloudStack 규칙이 없어 Terraform 자원 보안 설정은 자동 검사 범위 밖
 
 ## 13. 로컬 검증 결과 (12/2)
 

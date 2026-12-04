@@ -96,3 +96,12 @@
 - 확인(클라우드): 두 서버 새 연결에서 새 인증서 지문·CA 검증 0 (ok)·TLSv1.3, 복제 verify-full 로 재접속(쓰기 대기 측정 70 ms, 커밋 1회), 앱 4계정 verify-full 접속, hostssl 적용(서버당 11줄, 루프백 밖 평문 규칙 0), 평문 접속 거부(앱 4계정·복제), 복제 재접속 92 ms, 정상 흐름 100건 2회 통과(`1204-132614`, `1204-134004`) — `evidence/12-04_DB_TLS_적용.txt`
 - 참고: 적용 전 복제 연결도 이미 TLSv1.3 이었음(libpq 기본 sslmode=prefer). 이번에 더해진 것은 암호화가 아니라 상대 서버 인증서 검증·평문 차단
 - 결과 해석 주의: enforce 의 복제 대조군은 비밀번호를 주지 않는 시험이라 적용 전 결과가 "접속 성공"이 아니라 "no password supplied"(= pg_hba 평문 규칙 통과, 비밀번호 단계까지 진행). 비밀번호까지 넣은 평문 접속의 허용 → 거부는 selfcheck 전후 비교로 확인
+
+### 12/4 오후 정적 분석 CI
+- AI에게 맡긴 것: `iac-check` 워크플로(terraform fmt·validate, tflint, trivy config), tflint 설정, trivy 예외 파일, 시험 Job 자원·seccomp 조치, 잘못 통과 방지 시험 스크립트(`tests/ci/ci-mutation.sh`)
+- 공급망: 2026-03 trivy-action 태그 변조 사건을 확인하고, 외부 action 은 커밋 SHA, tflint·trivy 바이너리는 버전 + SHA-256 고정. 해시는 AI가 공식 체크섬 파일과 직접 받은 파일로 두 번 대조
+- 진행상 제약: AI 작업 공간에서는 내려받은 분석 도구 실행이 막혀 첫 분석을 CI 에서 함. 워크플로 폴더는 AI가 쓸 수 없어 사용자가 파일을 옮김
+- 1차(#1): trivy 37건(HIGH 이상 0). terraform validate 실패 — 잠금 파일에 macOS 용 h1 해시만 있어 Linux 에서 provider 확인 실패. 사용자 Mac 의 validate 는 통과해 드러나지 않던 재현성 문제 → `terraform providers lock` 으로 linux_amd64 해시 추가
+- 조치: 자원 requests/limits 24건·seccomp 2건 수정, KSV-0013(자리표시자 image) 10건·DS-0026(HEALTHCHECK) 1건 예외. KSV-0013 예외가 진짜 :latest 를 가릴 수 있어 "k8s image 는 IMAGE_REF 만" 검사를 따로 추가. 판정 기준을 HIGH 이상 → 예외 밖 전 심각도로 강화
+- 확인(CI): 2차(#2) 두 작업 통과·발견 0. 결함 5종 브랜치 모두 기대한 작업에서 실패, m2·m3·m5 는 실패 단계까지 확인(m5 는 trivy 판정이 못 잡는 경우를 자리표시자 검사가 잡음) — `evidence/12-04_정적분석_2차_CI검증.txt`
+- 확인(클라우드): 바뀐 시험 매니페스트로 pull-test 3/3, selfcheck 4계정 통과
