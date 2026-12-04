@@ -89,3 +89,10 @@
 - AI에게 맡긴 것: `config/db/setup-db-tls.sh`(certs → replication → enforce, plan/--apply, 실행마다 보관·실패 시 그 단계 되돌림, status 읽기 전용), selfcheck 의 TLS 확인(verify-full, 평문 거부), K8s 의 DB CA 배포와 verify-full 접속, README 구축 순서, lb 스크립트 보관 실패 시 중단·임시 키 폴더 정리
 - 확인(로컬): DB TLS 12/12(`20261204-130144-dbtls`: 정상 순서, 처음부터 hostssl 인 새 환경, 키 불일치·엉뚱한 CA·pg_hba 오류 줄의 되돌림), selfcheck 17/17(`20261204-124924-selfcheck`: verify-full·hostssl 통과, 아직 host·sslmode 기본값·엉뚱한 CA 는 실패로 잡음), lb 백업 실패 시 운영 파일 그대로
 - 시험 도구 실수: 시험 환경을 다시 만들 때 standby 를 먼저 지우고 primary 에 쓰기를 해서 커밋이 영원히 기다림(9분 시간 초과) → 동기 복제 설정을 먼저 끄도록 순서 수정
+
+### 12/4 오후 DB TLS 클라우드 적용
+- 실행(사용자): certs → replication → 새 이미지(ed73f24a…)로 prepare·selfcheck(verify-full)·apps·정상 흐름 → enforce → selfcheck(verify-full,hostssl)·정상 흐름 → status. 모든 단계 plan 확인 후 --apply
+- 사용자 실수: 첫 시도에서 IMAGE 에 자리표시자(`새_digest`)를 그대로 넣음 → digest 형식 검사가 selfcheck·apps·e2e 를 시작 전에 중단, 배포 변경 없음
+- 확인(클라우드): 두 서버 새 연결에서 새 인증서 지문·CA 검증 0 (ok)·TLSv1.3, 복제 verify-full 로 재접속(쓰기 대기 측정 70 ms, 커밋 1회), 앱 4계정 verify-full 접속, hostssl 적용(서버당 11줄, 루프백 밖 평문 규칙 0), 평문 접속 거부(앱 4계정·복제), 복제 재접속 92 ms, 정상 흐름 100건 2회 통과(`1204-132614`, `1204-134004`) — `evidence/12-04_DB_TLS_적용.txt`
+- 참고: 적용 전 복제 연결도 이미 TLSv1.3 이었음(libpq 기본 sslmode=prefer). 이번에 더해진 것은 암호화가 아니라 상대 서버 인증서 검증·평문 차단
+- 결과 해석 주의: enforce 의 복제 대조군은 비밀번호를 주지 않는 시험이라 적용 전 결과가 "접속 성공"이 아니라 "no password supplied"(= pg_hba 평문 규칙 통과, 비밀번호 단계까지 진행). 비밀번호까지 넣은 평문 접속의 허용 → 거부는 selfcheck 전후 비교로 확인

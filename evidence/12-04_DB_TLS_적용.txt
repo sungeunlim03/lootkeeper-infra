@@ -1,0 +1,236 @@
+# [실행 로그 요약본, IP 가림] 12/4 13:17~13:41 KST  DB TLS 적용 (인증서 → 복제 인증서 검증 → 앱 verify-full → 평문 차단)
+# 실행: 사용자 PC 에서 config/db/setup-db-tls.sh (plan → --apply), k8s/deploy.sh, tests/cloud/e2e_roundtrip.sh (VPN 연결)
+# 가림 규칙: DB·노드 IP 는 앞 증빙과 같은 이름(<DB1_IP>, <DB2_IP>, <WORKER_n_IP>), Pod IP 는 <POD_IP_A>… 로 바꿈
+# 요약본인 이유: ssh 의 post-quantum 경고 줄을 뺐고, plan 출력·첫 selfcheck 는 판정에 쓴 줄만 남김. 그 밖의 줄은 원문 그대로
+# 노드 대응: node-1a237f5d87d = <WORKER_1_IP>, node-1a237f633e8 = <WORKER_2_IP>, node-1a237f699ed = <WORKER_3_IP>
+# 인증서 지문은 공개 정보(인증서 자체가 접속하는 누구에게나 보임). 키·비밀번호는 출력하지 않음
+
+########## A-1. 서버 인증서 교체 (certs)
+
+$ bash config/db/setup-db-tls.sh certs <DB1_IP> <DB2_IP>     (plan, 판정에 쓴 줄만)
+db-1 recovery=f (f), db-2 recovery=t (t), 복제=sync (sync)
+- db-2: 기대 지문 F0:95:00:92:26:C3:34:42…  지금 제공 중: 4E:15:5C:A3:56:81:32:72…   (지금 = Ubuntu 기본 인증서)
+- db-1: 기대 지문 DF:9F:B3:0D:98:EE:26:7F…  지금 제공 중: 70:5C:36:79:5E:A6:DF:54…
+
+$ bash config/db/setup-db-tls.sh certs <DB1_IP> <DB2_IP> --apply
+
+== 0. 역할 확인
+db-1 recovery=f (f), db-2 recovery=t (t), 복제=sync (sync)
+
+== db-2 인증서 적용
+  보관: /var/backups/lootkeeper-pg-20261204-041728-uzDh
+  설치·reload 완료 (판정은 새 연결에서)
+  새 연결: 지문 F0:95:00:92:26:C3:34:42… / CA 검증 0 (ok) / TLSv1.3
+  기대:     지문 F0:95:00:92:26:C3:34:42… / CA 검증 0 (ok) / TLSv1.2 이상
+  [OK] db-2 새 인증서 적용 확인
+
+== db-1 인증서 적용
+  보관: /var/backups/lootkeeper-pg-20261204-041743-LgnB
+  설치·reload 완료 (판정은 새 연결에서)
+  새 연결: 지문 DF:9F:B3:0D:98:EE:26:7F… / CA 검증 0 (ok) / TLSv1.3
+  기대:     지문 DF:9F:B3:0D:98:EE:26:7F… / CA 검증 0 (ok) / TLSv1.2 이상
+  [OK] db-1 새 인증서 적용 확인
+
+== 판정
+  동기 복제: sync
+판정: 통과 - 두 서버 모두 새 연결에서 새 인증서·CA 검증·TLS 1.2 이상 확인
+
+########## A-2. 복제 구간 인증서 검증 (replication)
+
+$ bash config/db/setup-db-tls.sh replication <DB1_IP> <DB2_IP> --apply
+
+== 0. 역할 확인
+db-1 recovery=f (f), db-2 recovery=t (t), 복제=sync (sync)
+현재 db-2 primary_conninfo: host=<DB1_IP> port=5432 user=replicator application_name=db2 passfile=/var/lib/postgresql/.pgpass
+바꿀 값:                  host=<DB1_IP> port=5432 user=replicator application_name=db2 passfile=/var/lib/postgresql/.pgpass sslmode=verify-full sslrootcert=/etc/postgresql/16/main/tls/ca.crt
+현재 복제 연결(db-1 에서): 2026-12-03 07:19:57.107411+00|t|TLSv1.3|sync
+
+== 적용
+  이전 값 보관: /var/backups/lootkeeper-primary_conninfo.before
+  db-2 설정 변경·reload
+  새 복제 연결: t|TLSv1.3|sync (5초 안에 확인, 동기 복제 커밋 1회 중 최대 70 ms, 2초 넘게 멈춘 커밋 0회)
+
+== 판정
+  db-2 WAL receiver 접속 설정: sslmode=verify-full (기대 sslmode=verify-full)
+판정: 통과 - 복제가 새 연결에서 CA 로 primary 인증서를 검증하며 TLS·sync
+
+# 메모: 적용 전 복제 연결도 TLSv1.3 이었음 (libpq 기본 sslmode=prefer → 암호화는 하되 상대 인증서는 검증하지 않음).
+#       이 단계로 바뀐 것은 "암호화"가 아니라 "상대 서버 검증"(verify-full). DB 재시작 없이 reload 로 반영.
+
+########## B. 앱을 verify-full 로 (이미지 sha256:ed73f24a54174206c8f5d2e7f5d683767b31f79f10e9b7e5cffdca135c407d27, 커밋 dad1e79 빌드)
+
+$ bash k8s/deploy.sh prepare      (요약)
+  ConfigMap lootkeeper/lk-db-ca, game/lk-db-ca, lk-audit/lk-db-ca 적용 (시험용 CA 인증서, 공개 정보)
+  Secret 6개: 키 이름만 확인, last-applied 주석 없음
+
+$ SELFCHECK_REQUIRE=verify-full bash k8s/deploy.sh selfcheck     (판정에 쓴 줄만, 계정 4개 같은 형식)
+RUN_ID=042512 시작 04:25:12, 요구 조건: verify-full
+  lk_receiver  : ssl=True TLSv1.3, [OK] 서버 인증서 검증으로 접속 (sslmode=verify-full, sslrootcert=/var/run/lk/ca/ca.crt), [참고] 암호화 없는 접속(sslmode=disable): 허용됨 (아직 hostssl 아님)
+  lk_dispatcher: ssl=True TLSv1.3, [OK] 서버 인증서 검증으로 접속, [참고] 암호화 없는 접속: 허용됨
+  lk_status    : ssl=True TLSv1.3, [OK] 서버 인증서 검증으로 접속, [참고] 암호화 없는 접속: 허용됨
+  game_item    : ssl=True TLSv1.3, [OK] 서버 인증서 검증으로 접속, [참고] 암호화 없는 접속: 허용됨
+  (출발지 = 노드 IP, 허용·금지 작업, 다른 DB 거부는 12/4 01:42 증빙과 같음)
+판정: 계정 4개 모두 기대와 같음
+
+$ bash k8s/deploy.sh apps
+deployment.apps/receiver configured / dispatcher configured / status-api configured / item-server configured
+deployment "receiver" / "dispatcher" / "status-api" / "item-server" successfully rolled out
+
+$ VIA=lb bash tests/cloud/e2e_roundtrip.sh 100
+  → tests/cloud/results/1204-132614: 판정 통과 (접수 100/100, p95 101.1 ms, 10초 안에 처리, 대조 100/100/100/100/100, 불일치 0)
+
+########## C. 평문 차단 (enforce)
+
+$ bash config/db/setup-db-tls.sh enforce <DB1_IP> <DB2_IP> --apply
+
+== 0. 역할 확인
+db-1 recovery=f (f), db-2 recovery=t (t), 복제=sync (sync)
+NOTICE:  relation "lk_sync_probe" already exists, skipping
+[db-1] 바꿀 규칙 (우리 블록의 host 줄):
+    host replication replicator <DB1_IP>/32 scram-sha-256
+    host replication replicator <DB2_IP>/32 scram-sha-256
+    host lootkeeper lk_receiver,lk_dispatcher,lk_status <WORKER_1_IP>/32 scram-sha-256
+    host gamedb     game_item                          <WORKER_1_IP>/32 scram-sha-256
+    host lootkeeper lk_receiver,lk_dispatcher,lk_status <WORKER_2_IP>/32 scram-sha-256
+    host gamedb     game_item                          <WORKER_2_IP>/32 scram-sha-256
+    host lootkeeper lk_receiver,lk_dispatcher,lk_status <WORKER_3_IP>/32 scram-sha-256
+    host gamedb     game_item                          <WORKER_3_IP>/32 scram-sha-256
+    host lootkeeper,gamedb lk_audit <WORKER_1_IP>/32 scram-sha-256
+    host lootkeeper,gamedb lk_audit <WORKER_2_IP>/32 scram-sha-256
+    host lootkeeper,gamedb lk_audit <WORKER_3_IP>/32 scram-sha-256
+[db-2] 바꿀 규칙 (우리 블록의 host 줄):
+    (db-1 과 같은 11줄)
+적용 전 평문 복제 연결 시도(대조군): psql: error: connection to server at "<DB1_IP>", port 5432 failed: fe_sendauth: no password supplied
+
+== db-2 pg_hba: host → hostssl
+  보관: /var/backups/lootkeeper-pg-20261204-043846-tYxc
+  [OK] 바꾼 줄 11 개, pg_hba 오류 0, 루프백 밖 평문(host) 규칙 0 (루프백 평문 규칙 4 개는 서버 자신의 관리 접속용 Ubuntu 기본값)
+
+== db-1 pg_hba: host → hostssl
+  보관: /var/backups/lootkeeper-pg-20261204-043852-pdhn
+  [OK] 바꾼 줄 11 개, pg_hba 오류 0, 루프백 밖 평문(host) 규칙 0 (루프백 평문 규칙 4 개는 서버 자신의 관리 접속용 Ubuntu 기본값)
+
+== 확인: 복제를 끊었다가 새 연결로 다시 붙는지 (hostssl 규칙으로)
+  db-1 에서 db2 복제 연결 종료
+  새 복제 연결: t|TLSv1.3|sync (3초 안에 확인, 동기 복제 커밋 1회 중 최대 92 ms, 2초 넘게 멈춘 커밋 0회)
+
+== 확인: 암호화 없는 접속 거부 (db-2 → db-1 복제 연결, sslmode=disable)
+  적용 후: psql: error: connection to server at "<DB1_IP>", port 5432 failed: FATAL:  no pg_hba.conf entry for replication connection from host "<DB2_IP>", user "replicator", no encryption
+  (적용 전: psql: error: connection to server at "<DB1_IP>", port 5432 failed: fe_sendauth: no password supplied)
+  [OK] 서버가 평문 접속을 pg_hba 로 거부
+
+판정: 통과 - 우리 계정은 TLS 로만 접속 가능, 복제 새 연결도 TLS·sync
+
+# 대조군 읽는 법: 이 시험은 비밀번호를 주지 않는다. 적용 전 "no password supplied" = 서버가 pg_hba 의 평문 규칙을
+#   통과시키고 비밀번호를 요구한 것(평문이 규칙상 허용). 적용 후에는 비밀번호 단계 전에 pg_hba 가 "no encryption" 으로 거부.
+#   비밀번호까지 넣은 실제 평문 접속의 허용→거부는 아래 selfcheck(B 의 [참고] 허용됨 → C 의 [OK] 거부)로 확인.
+
+$ SELFCHECK_REQUIRE=verify-full,hostssl bash k8s/deploy.sh selfcheck
+RUN_ID=043921 시작 04:39:22, 요구 조건: verify-full,hostssl
+
+== selfcheck role=lk_receiver node=lk-32233761-node-1a237f633e8 pod_ip=<POD_IP_A> require=hostssl,verify-full
+     password file: mode=-r--r----- owner=0:10001 process=10001:10001 groups=[10001]
+[OK] 비밀번호 파일 읽기
+[OK] root 가 아닌 사용자로 실행 (uid=10001)
+[OK] DSN 사용자 = lk_receiver
+     connected: user=lk_receiver db=lootkeeper server=<DB1_IP> client_addr(DB가 본 출발지)=<WORKER_2_IP> ssl=True TLSv1.3
+[OK] DB 가 본 출발지 = 이 Pod 가 뜬 노드 IP (같음, Pod IP 와 다름)
+[OK] 쓰기 가능한 primary 에 접속 (target_session_attrs=read-write)
+[OK] TLS 사용 (TLSv1.3)
+[OK] 서버 인증서 검증으로 접속 (sslmode=verify-full, sslrootcert=/var/run/lk/ca/ca.crt)
+[OK] 허용 SELECT events: 성공 (되돌림)
+[OK] 허용 INSERT events: 성공 (되돌림)
+[OK] 금지 UPDATE events: 거부 (permission denied for table events)
+[OK] 금지 DELETE events: 거부 (permission denied for table events)
+[OK] 금지 CREATE TABLE: 거부 (permission denied for schema public)
+[OK] 암호화 없는 접속(sslmode=disable): 서버가 거부 (no encryption)
+[OK] 다른 DB(gamedb) 접속: 서버가 거부 (no pg_hba.conf entry for host "<WORKER_2_IP>", user "lk_receiver", database "gamedb", SSL encryption)
+== 판정 role=lk_receiver: 통과
+
+== selfcheck role=lk_dispatcher node=lk-32233761-node-1a237f633e8 pod_ip=<POD_IP_B> require=hostssl,verify-full
+     password file: mode=-r--r----- owner=0:10001 process=10001:10001 groups=[10001]
+[OK] 비밀번호 파일 읽기
+[OK] root 가 아닌 사용자로 실행 (uid=10001)
+[OK] DSN 사용자 = lk_dispatcher
+     connected: user=lk_dispatcher db=lootkeeper server=<DB1_IP> client_addr(DB가 본 출발지)=<WORKER_2_IP> ssl=True TLSv1.3
+[OK] DB 가 본 출발지 = 이 Pod 가 뜬 노드 IP (같음, Pod IP 와 다름)
+[OK] 쓰기 가능한 primary 에 접속 (target_session_attrs=read-write)
+[OK] TLS 사용 (TLSv1.3)
+[OK] 서버 인증서 검증으로 접속 (sslmode=verify-full, sslrootcert=/var/run/lk/ca/ca.crt)
+[OK] 허용 SELECT events: 성공 (되돌림)
+[OK] 허용 UPDATE events: 성공 (되돌림)
+[OK] 금지 INSERT events: 거부 (permission denied for table events)
+[OK] 금지 DELETE events: 거부 (permission denied for table events)
+[OK] 금지 CREATE TABLE: 거부 (permission denied for schema public)
+[OK] 암호화 없는 접속(sslmode=disable): 서버가 거부 (no encryption)
+[OK] 다른 DB(gamedb) 접속: 서버가 거부 (no pg_hba.conf entry for host "<WORKER_2_IP>", user "lk_dispatcher", database "gamedb", SSL encryption)
+== 판정 role=lk_dispatcher: 통과
+
+== selfcheck role=lk_status node=lk-32233761-node-1a237f699ed pod_ip=<POD_IP_C> require=hostssl,verify-full
+     password file: mode=-r--r----- owner=0:10001 process=10001:10001 groups=[10001]
+[OK] 비밀번호 파일 읽기
+[OK] root 가 아닌 사용자로 실행 (uid=10001)
+[OK] DSN 사용자 = lk_status
+     connected: user=lk_status db=lootkeeper server=<DB1_IP> client_addr(DB가 본 출발지)=<WORKER_3_IP> ssl=True TLSv1.3
+[OK] DB 가 본 출발지 = 이 Pod 가 뜬 노드 IP (같음, Pod IP 와 다름)
+[OK] 쓰기 가능한 primary 에 접속 (target_session_attrs=read-write)
+[OK] TLS 사용 (TLSv1.3)
+[OK] 서버 인증서 검증으로 접속 (sslmode=verify-full, sslrootcert=/var/run/lk/ca/ca.crt)
+[OK] 허용 SELECT events: 성공 (되돌림)
+[OK] 금지 INSERT events: 거부 (permission denied for table events)
+[OK] 금지 UPDATE events: 거부 (permission denied for table events)
+[OK] 금지 DELETE events: 거부 (permission denied for table events)
+[OK] 금지 CREATE TABLE: 거부 (permission denied for schema public)
+[OK] 암호화 없는 접속(sslmode=disable): 서버가 거부 (no encryption)
+[OK] 다른 DB(gamedb) 접속: 서버가 거부 (no pg_hba.conf entry for host "<WORKER_3_IP>", user "lk_status", database "gamedb", SSL encryption)
+== 판정 role=lk_status: 통과
+
+== selfcheck role=game_item node=lk-32233761-node-1a237f699ed pod_ip=<POD_IP_D> require=hostssl,verify-full
+     password file: mode=-r--r----- owner=0:10001 process=10001:10001 groups=[10001]
+[OK] 비밀번호 파일 읽기
+[OK] root 가 아닌 사용자로 실행 (uid=10001)
+[OK] DSN 사용자 = game_item
+     connected: user=game_item db=gamedb server=<DB1_IP> client_addr(DB가 본 출발지)=<WORKER_3_IP> ssl=True TLSv1.3
+[OK] DB 가 본 출발지 = 이 Pod 가 뜬 노드 IP (같음, Pod IP 와 다름)
+[OK] 쓰기 가능한 primary 에 접속 (target_session_attrs=read-write)
+[OK] TLS 사용 (TLSv1.3)
+[OK] 서버 인증서 검증으로 접속 (sslmode=verify-full, sslrootcert=/var/run/lk/ca/ca.crt)
+[OK] 허용 SELECT grants: 성공 (되돌림)
+[OK] 허용 INSERT grants: 성공 (되돌림)
+[OK] 허용 SELECT inventory: 성공 (되돌림)
+[OK] 허용 INSERT inventory: 성공 (되돌림)
+[OK] 허용 UPDATE inventory: 성공 (되돌림)
+[OK] 금지 UPDATE grants: 거부 (permission denied for table grants)
+[OK] 금지 DELETE grants: 거부 (permission denied for table grants)
+[OK] 금지 DELETE inventory: 거부 (permission denied for table inventory)
+[OK] 금지 CREATE TABLE: 거부 (permission denied for schema public)
+[OK] 암호화 없는 접속(sslmode=disable): 서버가 거부 (no encryption)
+[OK] 다른 DB(lootkeeper) 접속: 서버가 거부 (no pg_hba.conf entry for host "<WORKER_3_IP>", user "game_item", database "lootkeeper", SSL encryption)
+== 판정 role=game_item: 통과
+
+판정: 계정 4개 모두 기대와 같음
+
+$ VIA=lb bash tests/cloud/e2e_roundtrip.sh 100
+  → tests/cloud/results/1204-134004: 판정 통과 (접수 100/100, p95 88.0 ms, 9초 안에 처리, 대조 100/100/100/100/100, 불일치 0, delivered 500→600)
+
+$ bash config/db/setup-db-tls.sh status <DB1_IP> <DB2_IP>
+
+== 상태 (읽기 전용)
+[db-1] ssl=on, 인증서 파일=/etc/postgresql/16/main/tls/server.crt, 최소 버전=TLSv1.2
+     새 연결에서 받은 인증서: 지문 DF:9F:B3:0D:98:EE:26:7F… / CA 검증 0 (ok) / TLSv1.3
+     기대 지문(secrets/tls/db-1.crt): DF:9F:B3:0D:98:EE:26:7F…
+     우리 pg_hba 규칙 형태:      11 hostssl 
+[db-2] ssl=on, 인증서 파일=/etc/postgresql/16/main/tls/server.crt, 최소 버전=TLSv1.2
+     새 연결에서 받은 인증서: 지문 F0:95:00:92:26:C3:34:42… / CA 검증 0 (ok) / TLSv1.3
+     기대 지문(secrets/tls/db-2.crt): F0:95:00:92:26:C3:34:42…
+     우리 pg_hba 규칙 형태:      11 hostssl 
+[복제] db-1 에서 본 db2 연결: 2026-12-04 04:38:59.938016+00|t|TLSv1.3|sync
+[복제] db-2 접속 설정의 sslmode: sslmode=verify-full
+
+########## 이 기록으로 말할 수 있는 범위
+# - 두 DB 서버가 시험용 CA 가 서명한 인증서(IP SAN)를 TLS 1.2 이상으로 제공 (새 연결에서 지문·CA 검증 확인)
+# - 복제는 verify-full 로 primary 인증서를 검증하며 TLS·sync. 재접속 2회의 쓰기 대기 측정: 각각 커밋 1회, 70 ms·92 ms (표본이 작아 상한으로 쓰지 않음)
+# - 우리 pg_hba 규칙 22줄(서버당 11) 모두 hostssl, 루프백 밖 평문 규칙 0. 평문 접속은 앱 계정 4개·복제 모두 서버가 거부
+# - 앱 4종과 대조 Job 은 verify-full 로 접속하며, 평문 차단 뒤에도 lb(https) 경유 정상 흐름 100건 통과
+# 범위 밖: 루프백 관리 접속(서버 자신)은 평문 그대로, 인증서는 시험용 CA(90일)라 운영용 아님, 키 교체 절차는 미시험,
+#          lb → NodePort 구간은 여전히 평문
