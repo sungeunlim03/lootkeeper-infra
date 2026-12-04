@@ -1,0 +1,119 @@
+# 인프라 코드 정적 분석 (Terraform·쿠버네티스 매니페스트·Dockerfile)
+# - terraform fmt -check, init(-backend=false, 잠금 파일 그대로), validate
+# - tflint (terraform 규칙 전체 preset, terraform/.tflint.hcl)
+# - trivy config: 전체 결과는 실행 요약에 남기고, HIGH·CRITICAL 이 하나라도 있으면 실패
+#   예외는 .trivyignore.yaml 에 규칙 ID·대상·사유·만료일을 적은 것만 인정
+# 공급망 보호
+# - 외부 action 은 커밋 SHA 로 고정 (태그는 다시 가리킬 수 있음: 2026-03 trivy-action 태그 변조 사건)
+# - tflint·trivy 바이너리는 버전 고정 + SHA-256 고정값으로 확인한 뒤에만 실행
+# - 이 워크플로는 비밀 값을 쓰지 않고, 토큰 권한은 읽기만
+name: iac-check
+
+on:
+  push:
+    paths:
+      - "terraform/**"
+      - "k8s/**"
+      - "app/Dockerfile"
+      - ".trivyignore.yaml"
+      - ".github/workflows/iac.yml"
+  pull_request:
+    paths:
+      - "terraform/**"
+      - "k8s/**"
+      - "app/Dockerfile"
+      - ".trivyignore.yaml"
+      - ".github/workflows/iac.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.17.3"
+  TFLINT_VERSION: "v0.66.0"
+  TFLINT_SHA256: "22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e"
+  TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform fmt (형식)
+        run: terraform fmt -check -recursive -diff terraform
+
+      - name: terraform init (상태 저장소 없이, 잠금 파일의 provider 해시로만)
+        run: terraform -chdir=terraform init -backend=false -input=false -lockfile=readonly
+
+      - name: terraform validate (문법·참조·타입)
+        run: terraform -chdir=terraform validate -no-color
+
+      - name: tflint 설치 (버전·해시 고정)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tflint.zip" \
+            "https://github.com/terraform-linters/tflint/releases/download/${TFLINT_VERSION}/tflint_linux_amd64.zip"
+          echo "${TFLINT_SHA256}  $RUNNER_TEMP/tflint.zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin" && unzip -q -o "$RUNNER_TEMP/tflint.zip" -d "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/tflint" --version
+
+      - name: tflint (terraform/.tflint.hcl)
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/bin/tflint" --chdir=terraform --format=compact | tee tflint.txt
+          echo "### tflint: 발견 0건" >> "$GITHUB_STEP_SUMMARY"
+
+  trivy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: trivy 설치 (버전·해시 고정)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/trivy.tgz" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin" && tar -xzf "$RUNNER_TEMP/trivy.tgz" -C "$RUNNER_TEMP/bin" trivy
+          "$RUNNER_TEMP/bin/trivy" --version
+
+      - name: trivy config 전체 결과 (모든 심각도, 실패시키지 않음)
+        run: |
+          IGN=""; [ -f .trivyignore.yaml ] && IGN="--ignorefile .trivyignore.yaml"
+          T="$RUNNER_TEMP/bin/trivy config --skip-check-update --skip-version-check --cache-dir $RUNNER_TEMP/trivy-cache $IGN"
+          $T --format json --output trivy.json --exit-code 0 .
+          $T --format table --output trivy-all.txt --exit-code 0 .
+          {
+            echo "### trivy config ${TRIVY_VERSION} (검사 규칙: 바이너리 내장판, 예외 파일: ${IGN:-없음})"
+            echo
+            echo "| 심각도 | 건수 |"
+            echo "|---|---|"
+            for s in CRITICAL HIGH MEDIUM LOW UNKNOWN; do
+              n=$(jq --arg s "$s" '[.Results[]?.Misconfigurations[]? | select(.Severity==$s)] | length' trivy.json)
+              echo "| $s | $n |"
+            done
+            echo
+            echo "검사한 파일: $(jq '[.Results[]? | select(.Class=="config")] | length' trivy.json)개"
+            echo
+            echo '```'
+            jq -r '.Results[]? | .Target as $t | .Misconfigurations[]? | "\(.Severity)\t\(.ID)\t\($t)\t\(.Title)"' trivy.json | sort
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat trivy-all.txt
+
+      - name: trivy 판정 (HIGH·CRITICAL 이 있으면 실패)
+        run: |
+          IGN=""; [ -f .trivyignore.yaml ] && IGN="--ignorefile .trivyignore.yaml"
+          "$RUNNER_TEMP/bin/trivy" config --skip-check-update --skip-version-check \
+            --cache-dir "$RUNNER_TEMP/trivy-cache" $IGN \
+            --severity HIGH,CRITICAL --exit-code 1 .
