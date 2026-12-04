@@ -1,0 +1,87 @@
+# LootKeeper 진입점 (lb VM, Nginx). setup-lb.sh 가 __RECEIVER_SERVERS__ 등을 워커 IP 로 채워 /etc/nginx/conf.d/ 에 둔다
+# - 경로로 나눔: POST /webhooks → receiver(NodePort 30080), GET /status/... → status-api(NodePort 30081)
+# - 워커 3대로 라운드로빈. 오픈소스 Nginx 는 능동 헬스체크가 없어서 "수동" 방식: 연결 실패·시간 초과가 max_fails 번이면
+#   fail_timeout 동안 그 노드를 빼고, 연결 단계에서 실패한 요청은 다음 노드로 다시 보낸다(proxy_next_upstream error timeout)
+# - POST 는 요청을 이미 보낸 뒤에는 다른 노드로 다시 보내지 않는다(Nginx 기본값). 결과를 모르는 요청은 결제사 재시도에 맡기고,
+#   receiver 의 event_id 중복 무시로 안전하다 (설계 5-1, 5-5)
+# - 서비스는 443(TLS)에서만. 인증서는 config/tls/make-certs.sh 의 시험용 CA 가 발급 (lb IP 를 이름에 포함)
+# - 80 은 lb 상태 확인만 받는다. 평문 웹훅은 403 으로 거부(본문이 이미 평문으로 왔으므로 되돌려 보내지 않음),
+#   상태 조회는 https 로 안내(308)
+
+log_format lk_upstream '$remote_addr [$time_iso8601] "$request" $status rt=$request_time '
+                       'up=$upstream_addr ust=$upstream_status urt=$upstream_response_time rid=$request_id';
+
+upstream lk_receiver {
+__RECEIVER_SERVERS__
+    keepalive 16;
+}
+
+upstream lk_status {
+__STATUS_SERVERS__
+    keepalive 16;
+}
+
+server {
+    listen 80 default_server;
+    server_name _;
+    server_tokens off;
+    access_log /var/log/nginx/lootkeeper.access.log lk_upstream;
+
+    location = /lb-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+    location = /webhooks {
+        default_type text/plain;
+        return 403 "use https\n";
+    }
+    location / {
+        return 308 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl default_server;
+    server_name _;
+    server_tokens off;
+    access_log /var/log/nginx/lootkeeper.access.log lk_upstream;
+
+    ssl_certificate     /etc/nginx/tls/lb.crt;
+    ssl_certificate_key /etc/nginx/tls/lb.key;
+    ssl_protocols TLSv1.2 TLSv1.3;     # TLS 1.0·1.1 거부
+    ssl_session_cache shared:lk_tls:1m;
+    ssl_session_timeout 10m;
+
+    client_max_body_size 16k;          # 웹훅 본문은 1KB 안팎
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Request-ID $request_id;
+    proxy_connect_timeout 2s;          # 죽은 노드는 2초 안에 포기하고 다음 노드로
+    proxy_read_timeout 15s;
+    proxy_next_upstream error timeout;
+    proxy_next_upstream_tries 3;
+
+    location = /lb-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location = /webhooks {
+        limit_except POST { deny all; }
+        proxy_pass http://lk_receiver;
+    }
+
+    location /status/ {
+        limit_except GET { deny all; }
+        proxy_pass http://lk_status;
+    }
+
+    location / {
+        return 404;
+    }
+}

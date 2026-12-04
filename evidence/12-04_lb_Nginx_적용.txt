@@ -1,0 +1,39 @@
+# [실행 로그 원문, IP만 가림] 12/4 12:0x KST  lb VM Nginx 진입점 적용과 lb 경유 정상 흐름 시험
+# 실행: 사용자 PC 에서 bash config/lb/setup-lb.sh <LB_IP> "<WORKER_1_IP> <WORKER_2_IP> <WORKER_3_IP>" (plan 확인 → --apply)
+# 적용한 설정은 config/lb/lootkeeper.conf.template 에 워커 IP 를 채운 것 (plan 출력과 같아 여기서는 생략)
+
+== 현재 lb 상태
+lb
+nginx version: nginx/1.24.0 (Ubuntu)
+active
+sites-enabled: default
+기존 /etc/nginx/conf.d/lootkeeper.conf 없음
+
+== 적용
+nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+reload 완료
+
+== 자동 판정 (이 PC → lb)
+  [OK] GET /lb-health: 200
+  [OK] GET /status/summary: 200
+  [OK] POST /webhooks (서명 없음): 401
+  [OK] GET /webhooks: 403
+  [OK] GET / (그 밖의 경로): 404
+  status 요청 30회 보내고 lb 접근 로그로 어느 워커가 받았는지 집계
+         10 up=<WORKER_1_IP>:30081
+         10 up=<WORKER_2_IP>:30081
+         10 up=<WORKER_3_IP>:30081
+  [OK] 워커 3대 모두 사용
+
+판정: 통과 - lb 경로·분산 확인
+
+$ VIA=lb bash tests/cloud/e2e_roundtrip.sh 100
+→ 판정: 통과 (발송·접수·저장·처리 완료·지급 모두 100, 불일치 0). 상세: tests/cloud/results/1204-120603/report.md
+
+# 결론 (이번에 직접 확인한 범위)
+# - [검증·클라우드] lb 경로 분리(웹훅 POST 만, 상태 조회 GET 만, 그 밖 404), 상태 조회가 워커 3대에 고르게 분산
+# - [검증·클라우드] 실제 서비스 경로(모의 결제사 → lb → 워커 NodePort → 앱 → DB)로 정상 흐름 100건 통과
+# - [검증·로컬] 같은 nginx 1.24.0 에 가짜 워커를 붙여 워커 1대 중단 시 우회(30건 모두 200, 죽은 노드는 2회 실패 후 제외) 확인.
+#   클라우드에서 노드가 꺼진 경우(연결 거부가 아니라 응답 없음)의 지연은 S1 에서 측정
+# - 아직 아님: TLS(443), 방화벽, lb 자체 장애(잔존 SPOF), 워커 NodePort 직접 접근 차단

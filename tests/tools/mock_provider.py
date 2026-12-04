@@ -50,8 +50,9 @@ def _post(client, url, secret, evt):
     return client.post(url, content=body, headers=headers)
 
 
-def send_events(url, secret, events, dup=1, concurrency=20, max_duration=120.0, retry_base=0.2, retry_cap=2.0):
+def send_events(url, secret, events, dup=1, concurrency=20, max_duration=120.0, retry_base=0.2, retry_cap=2.0, verify=True):
     """각 이벤트를 dup번씩 보낸다. 각 발송은 2xx 또는 409를 받을 때까지(최대 max_duration) 재시도한다.
+    verify: https 인증서 검증 (True = 시스템 신뢰 목록, 파일 경로 = 그 CA 로 검증). 검증을 끄는 선택지는 두지 않는다.
     반환: event_id → 발송 결과(acked, status, attempts, latencies)"""
     url = url.rstrip("/") + "/webhooks"
     results = {e["event_id"]: {"event": e, "acked": False, "status": None, "attempts": 0, "latencies": []} for e in events}
@@ -60,7 +61,7 @@ def send_events(url, secret, events, dup=1, concurrency=20, max_duration=120.0, 
 
     def one(evt):
         delay = retry_base
-        with httpx.Client(timeout=10) as client:
+        with httpx.Client(timeout=10, verify=verify) as client:
             while time.time() < deadline:
                 t0 = time.perf_counter()
                 try:
@@ -108,6 +109,7 @@ def main():
     ap.add_argument("--ledger", default="ledger.jsonl")
     ap.add_argument("--prefix", help="event_id 접두어 (없으면 무작위)")
     ap.add_argument("--unique-users", action="store_true", help="사용자 ID 에도 실행 접두어를 붙임")
+    ap.add_argument("--ca-file", help="https 접속 시 서버 인증서를 검증할 CA 파일 (시험용 CA)")
     a = ap.parse_args()
     if a.secret_file:
         with open(a.secret_file, encoding="utf-8") as f:
@@ -119,7 +121,7 @@ def main():
     prefix = a.prefix or uuid.uuid4().hex[:8]
     t0 = time.time()
     res = send_events(a.url, secret, make_events(a.count, prefix, unique_users=a.unique_users),
-                      a.dup, a.concurrency, a.max_duration)
+                      a.dup, a.concurrency, a.max_duration, verify=a.ca_file or True)
     write_ledger(a.ledger, res)
     acked = sum(r["acked"] for r in res.values())
     lat = sorted(l for r in res.values() for l in r["latencies"])

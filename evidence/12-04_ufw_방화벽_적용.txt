@@ -1,0 +1,70 @@
+# [실행 로그 요약본, IP 가림] 12/4 12:1x KST  VM 4대 호스트 방화벽(ufw) 적용과 허용·차단 시험
+# 실행: 사용자 PC 에서 bash config/fw/setup-ufw.sh <ADMIN_SRC> <DB1_IP> <DB2_IP> <LB_IP> <K6_IP> "<WORKER_1_IP> <WORKER_2_IP> <WORKER_3_IP>" (plan 확인 → --apply)
+# <ADMIN_SRC> = VPN 을 거친 관리자 PC 가 VM 에서 보이는 주소 (VPN 서버가 바꿔 내보내는 주소로 보임)
+# 요약 내용: 적용 전·후 시험 결과를 한 표로 나란히 놓음(원문은 따로 두 번 출력), 규칙 목록은 별도 명령(sudo ufw status verbose)의 출력에서
+#           Status·Logging 줄을 뺌. 적용 출력의 "3. 적용 후 규칙" 은 표시 버그로 비어 나와 이 별도 출력으로 대신함(버그는 스크립트에서 수정)
+
+== 0. 관리 출발지 확인
+  k6 / lb / db-2 / db-1: 내 주소 = <ADMIN_SRC>, ufw = Status: inactive (적용 전)
+
+== 2. 적용 (k6 → lb → db-2 → db-1)
+  각 VM: 켜기 전 "3분 뒤 ufw disable" 예약 → reset → 규칙 → enable → 새 SSH 접속 성공 → 예약 취소
+  k6 / lb / db-2 / db-1 모두 "적용, SSH 확인, 자동 해제 예약 취소"
+
+== 적용 후 규칙 (sudo ufw status verbose)
+[k6]
+Default: deny (incoming), allow (outgoing), disabled (routed)
+22/tcp                     ALLOW IN    <ADMIN_SRC>                # admin ssh (VPN)
+
+[lb]
+Default: deny (incoming), allow (outgoing), disabled (routed)
+22/tcp                     ALLOW IN    <ADMIN_SRC>                # admin ssh (VPN)
+80/tcp                     ALLOW IN    Anywhere                   # service entry
+443/tcp                    ALLOW IN    Anywhere                   # service entry (tls)
+80/tcp (v6)                ALLOW IN    Anywhere (v6)              # service entry
+443/tcp (v6)               ALLOW IN    Anywhere (v6)              # service entry (tls)
+
+[db-2]
+Default: deny (incoming), allow (outgoing), disabled (routed)
+22/tcp                     ALLOW IN    <ADMIN_SRC>                # admin ssh (VPN)
+5432/tcp                   ALLOW IN    <WORKER_1_IP>              # app pods via worker
+5432/tcp                   ALLOW IN    <WORKER_2_IP>              # app pods via worker
+5432/tcp                   ALLOW IN    <WORKER_3_IP>              # app pods via worker
+5432/tcp                   ALLOW IN    <DB1_IP>                   # replication peer
+
+[db-1]
+Default: deny (incoming), allow (outgoing), disabled (routed)
+22/tcp                     ALLOW IN    <ADMIN_SRC>                # admin ssh (VPN)
+5432/tcp                   ALLOW IN    <WORKER_1_IP>              # app pods via worker
+5432/tcp                   ALLOW IN    <WORKER_2_IP>              # app pods via worker
+5432/tcp                   ALLOW IN    <WORKER_3_IP>              # app pods via worker
+5432/tcp                   ALLOW IN    <DB2_IP>                   # replication peer
+
+== 연결 시험 (같은 12건을 적용 전·후에 실행. 열림 = TCP 연결 성공, 응답 없음 = 3초 안에 응답 없음 = 방화벽이 버림)
+[적용 전]                               [적용 후]
+  Pod(워커) → db-1:5432    열림             [OK] 열림 (기대: 열림)
+  Pod(워커) → db-2:5432    열림             [OK] 열림 (기대: 열림)
+  db-2 → db-1:5432 (복제)  열림             [OK] 열림 (기대: 열림)
+  내 PC → lb:80            열림             [OK] 열림 (기대: 열림)
+  k6 → lb:80               열림             [OK] 열림 (기대: 열림)
+  k6 → db-1:5432           열림             [OK] 응답 없음(차단) (기대: 차단)
+  lb → db-1:5432           열림             [OK] 응답 없음(차단) (기대: 차단)
+  k6 → db-2:5432           열림             [OK] 응답 없음(차단) (기대: 차단)
+  내 PC → db-1:5432        열림             [OK] 응답 없음(차단) (기대: 차단)
+  k6 → db-1:22             열림             [OK] 응답 없음(차단) (기대: 차단)
+  k6 → lb:22               열림             [OK] 응답 없음(차단) (기대: 차단)
+  lb → k6:22               열림             [OK] 응답 없음(차단) (기대: 차단)
+  동기 복제: sync (기대 sync)
+판정: 통과 - 허용 경로는 열리고 차단 경로는 응답 없음
+
+== 적용 후 서비스 확인
+$ bash k8s/deploy.sh selfcheck   → 판정: 계정 4개 모두 기대와 같음 (새 DB 연결, 워커 3대에서 실행됨: lk_dispatcher 가 <WORKER_1_IP>)
+$ VIA=lb bash tests/cloud/e2e_roundtrip.sh 100   → 판정: 통과 (tests/cloud/results/1204-121202/report.md)
+
+# 결론 (이번에 직접 확인한 범위)
+# - [검증·클라우드] 들어오는 연결 기본 차단. DB 5432 는 워커 3대·상대 DB 만, SSH 는 관리 출발지만, lb 는 80·443 만 열림
+# - [검증·클라우드] 적용 전 열려 있던 7개 경로(다른 VM·내 PC → DB 5432, VM 간 SSH)가 적용 후 응답 없음으로 바뀜. 허용 5개 경로는 유지
+# - [검증·클라우드] 적용 후에도 앱의 새 DB 연결, 동기 복제, lb 경유 정상 흐름 100건 통과
+# - 남는 위험: (1) 워커 노드(CKS)의 NodePort 30080·30081 은 같은 네트워크에서 lb 를 거치지 않고도 접근 가능 (노드 방화벽은 클러스터 통신을 깨뜨릴 위험이 있어 이번 범위 밖)
+#             (2) 관리 출발지 <ADMIN_SRC> 는 VPN 사용자들이 함께 쓰는 주소로 보임 → SSH 는 키 인증(비밀번호 로그인 차단)에 의존
+#             (3) 이후 모니터링을 붙이면 지표 포트 허용 규칙을 추가해야 함

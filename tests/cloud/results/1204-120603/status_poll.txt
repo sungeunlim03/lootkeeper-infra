@@ -1,0 +1,2 @@
+12:06:34 delivered=114 waiting=86
+12:06:36 delivered=200 waiting=0
