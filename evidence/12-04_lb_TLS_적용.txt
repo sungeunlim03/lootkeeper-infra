@@ -1,0 +1,61 @@
+# [실행 로그 원문, IP만 가림] 12/4 12:29~12:30 KST  lb TLS 적용과 https 정상 흐름 시험
+# 실행: 사용자 PC 에서 (1) bash config/tls/make-certs.sh <LB_IP> <DB1_IP> <DB2_IP>  (2) bash config/lb/setup-lb.sh <LB_IP> "<WORKER_1_IP> <WORKER_2_IP> <WORKER_3_IP>" (plan → --apply)
+# 적용한 Nginx 설정은 config/lb/lootkeeper.conf.template 에 워커 IP 를 채운 것 (plan 출력과 같아 생략)
+
+$ bash config/tls/make-certs.sh <LB_IP> <DB1_IP> <DB2_IP>   (요약: 키 파일 목록은 권한만 남김)
+openssl: OpenSSL 3.5.7 9 Jun 2026
+[ca] CN=LootKeeper Test CA / 만료 Dec  4 03:29:23 2027 GMT
+[lb] CN=lootkeeper-lb / 만료 Mar  4 03:29:23 2027 GMT
+    이름: IP Address:<LB_IP>, DNS:lootkeeper-lb
+    lb.crt: OK
+[db-1] CN=lootkeeper-db-1 / 만료 Mar  4 03:29:23 2027 GMT
+    이름: IP Address:<DB1_IP>, DNS:lootkeeper-db-1
+    db-1.crt: OK
+[db-2] CN=lootkeeper-db-2 / 만료 Mar  4 03:29:23 2027 GMT
+    이름: IP Address:<DB2_IP>, DNS:lootkeeper-db-2
+    db-2.crt: OK
+  secrets/tls/*.key 권한 -rw------- (Git 무시 대상, 저장소 밖)
+
+$ bash config/lb/setup-lb.sh … --apply
+== 현재 lb 상태
+active / 기존 /etc/nginx/conf.d/lootkeeper.conf 있음 (http 판) / 기존 인증서 없음
+
+== 적용 (한 단위: 실패하면 설정·인증서·키·기본 사이트 링크를 모두 적용 전으로 되돌림)
+  새 파일 임시 폴더에 올림
+  보관: /var/backups/lootkeeper-lb/20261204-032933-RNOo
+  nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+  nginx: configuration file /etc/nginx/nginx.conf test is successful
+  reload 완료
+
+== 자동 판정 (이 PC → lb)
+  [OK] https GET /lb-health: 200
+  [OK] https GET /status/summary: 200
+  [OK] https POST /webhooks (서명 없음): 401
+  [OK] https GET /webhooks: 403
+  [OK] https GET / (그 밖의 경로): 404
+  [OK] http GET /lb-health: 200
+  [OK] http POST /webhooks (평문 거부): 403
+  [OK] http GET /status/summary (안내): 308
+  [OK] 시험용 CA 로 검증한 TLS 연결: TLSv1.3
+  [OK] CA 없이 접속: 인증서 검증 실패
+  [참고] Ubuntu 기본 nginx.conf(http 블록): ssl_protocols TLSv1 TLSv1.1 TLSv1.2 TLSv1.3 → 443 서버 블록 설정이 덮어씀
+  [OK] TLS 1.1 이하로 접속: 서버가 거부 (protocol version alert)
+  [OK] lb 443 서버 블록 설정: ssl_protocols TLSv1.2 TLSv1.3
+  상태 조회 30회(https) 보내고 lb 접근 로그로 어느 워커가 받았는지 집계
+         10 up=<WORKER_1_IP>:30081
+         10 up=<WORKER_2_IP>:30081
+         10 up=<WORKER_3_IP>:30081
+  [OK] 워커 3대 모두 사용
+
+판정: 통과 - lb TLS·경로·분산 확인
+
+$ VIA=lb bash tests/cloud/e2e_roundtrip.sh 100
+→ 판정: 통과 (https, 시험용 CA 로 인증서 검증. 발송·접수·저장·처리 완료·지급 모두 100, 불일치 0). 상세: tests/cloud/results/1204-122943/report.md
+
+# 결론 (이번에 직접 확인한 범위)
+# - [검증·클라우드] 서비스는 443(TLS 1.2·1.3)에서만. 실제 접속은 TLS 1.3, TLS 1.1 접속은 서버가 protocol version alert 로 거부(이 PC 클라이언트는 TLS 1.1 지원 → 실제 거부 시험 성립)
+# - [검증·클라우드] 시험용 CA 없이 접속하면 인증서 검증 실패 → 클라이언트가 인증서를 실제로 검증하고 있음
+# - [검증·클라우드] 80 은 lb 상태 확인만. 평문 웹훅 403(본문을 받은 뒤 거부하므로 평문 구간이 0 은 아님 → 결제사는 https 만 쓰도록 안내), 상태 조회는 308 로 https 안내
+# - [검증·클라우드] https 경유 정상 흐름 100건 통과
+# - 범위: 인증서는 공개 신뢰 체계가 아닌 시험용 CA. lb → 워커 NodePort 구간은 여전히 평문 HTTP(같은 내부망, 다음 과제로 기록)
+# - [검증·로컬] 적용 실패 4종(문법 오류 2종, 키 불일치, reload 실패)에서 설정·인증서·키·기본 사이트 링크가 적용 전과 같게 복원됨 (ai-log 16·17번)
