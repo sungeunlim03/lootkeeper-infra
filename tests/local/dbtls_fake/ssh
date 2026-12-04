@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# 가짜 ssh: 호스트 IP → 같은 기계의 PostgreSQL 클러스터 (db-1 = 16/main:5432, db-2 = 16/standby:5433)
+last="${@: -1}"; host=""
+for a in "$@"; do case "$a" in *@*) host="${a#*@}";; esac; done
+case "$host" in
+  127.0.0.2) export PGETC=/etc/postgresql/16/main PGPORT=5432 LKCLUSTER=main ;;
+  127.0.0.3) export PGETC=/etc/postgresql/16/standby PGPORT=5433 LKCLUSTER=standby ;;
+esac
+exec bash -c "$last"

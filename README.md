@@ -6,7 +6,7 @@
 
 - 구성도: TODO
 - 주요 수치: TODO (부하·페일오버·SLO·RPO/RTO)
-- 실행 방법: TODO
+- 실행 방법: 아래 [처음부터 구축하는 순서](#처음부터-구축하는-순서)
 - 공개 저장소: TODO (GitHub 주소)
 - 시연 영상: TODO
 
@@ -22,3 +22,32 @@
 | evidence/ | 캡처 (IP·키·계정 마스킹) |
 | ai-log.md | AI 활용 기록 |
 | THIRD_PARTY.md | 오픈소스 이름·버전·라이선스·출처 |
+
+## 처음부터 구축하는 순서
+
+사용자 PC(VPN 연결)에서 실행한다. 바꾸는 스크립트는 인자 없이 실행하면 바꿀 내용만 보여 주고(plan), `--apply` 를 붙여야 적용하며, 적용 뒤 자동 판정한다.
+비밀 값은 저장소 밖 `secrets/` 에만 생긴다 (Git 무시 대상).
+
+| 순서 | 명령 | 하는 일 |
+|---|---|---|
+| 1 | `terraform -chdir=terraform apply` | 클러스터(control 1 + worker 3)와 VM 4대 (db-1, db-2, lb, k6) |
+| 2 | 컨트롤 노드에서 `kubectl get nodes -o wide` | 워커 IP 확인. VM IP 는 `terraform output vm_ips` |
+| 3 | `bash config/db/setup-db.sh <DB1> <DB2> "<워커 3대>"` | 동기 복제, 앱 계정·권한, pg_hba(hostssl). **초기 구축 전용** (다시 실행하면 standby 를 새로 복제) |
+| 4 | `bash config/db/add-audit-role.sh <DB1> <DB2> "<워커 3대>" --apply` | 대조 전용 읽기 계정 lk_audit |
+| 5 | `bash config/tls/make-certs.sh <LB> <DB1> <DB2>` | 시험용 CA, lb·db 서버 인증서 (IP 가 이름에 들어가므로 IP 가 바뀌면 `--force` 로 새로) |
+| 6 | `bash config/db/setup-db-tls.sh certs <DB1> <DB2> --apply` | DB 서버 인증서 교체. 새 연결에서 지문·CA 검증·TLS 버전 확인 |
+| 7 | `bash config/db/setup-db-tls.sh replication <DB1> <DB2> --apply` | 복제가 CA 로 primary 인증서 검증 (verify-full), WAL receiver 재접속 확인 |
+| 8 | `bash config/db/setup-db-tls.sh enforce <DB1> <DB2> --apply` | 우리 pg_hba 규칙을 hostssl 로 (3에서 이미 hostssl 이면 바뀌는 줄 0), 평문 거부·복제 재접속 확인 |
+| 9 | `bash config/fw/setup-ufw.sh <관리 출발지> <DB1> <DB2> <LB> <K6> "<워커 3대>" --apply` | VM 호스트 방화벽, 허용·차단 시험 |
+| 10 | `bash config/lb/setup-lb.sh <LB> "<워커 3대>" --apply` | Nginx 진입점 (443 TLS), 경로·분산·TLS 판정 |
+| 11 | `export CTRL=<컨트롤 노드 IP> IMAGE=ghcr.io/<owner>/lootkeeper@sha256:<digest>` | 이미지는 GitHub Actions 가 빌드 (`.github/workflows/image.yml`), digest 로 고정 |
+| 12 | `bash k8s/deploy.sh prepare` | 네임스페이스, DB 주소, DB CA, 앱별 Secret |
+| 13 | `bash k8s/deploy.sh pull-test` | 워커마다 이미지 pull |
+| 14 | `SELFCHECK_REQUIRE=verify-full,hostssl bash k8s/deploy.sh selfcheck` | Pod 안에서 DB 접속·권한·인증서 검증·평문 거부 |
+| 15 | `bash k8s/deploy.sh apps` | 앱 배포 |
+| 16 | `VIA=lb bash tests/cloud/e2e_roundtrip.sh 100` | 정상 흐름 100건 대조 (https, 시험용 CA 로 검증) |
+
+- 6 → 7 → 8 순서를 지킨다: 인증서가 바뀐 뒤에 검증을 켜고, 모두 TLS 로 붙은 뒤에 평문을 막아야 접속이 끊기지 않는다.
+- 7·8 은 복제가 다시 붙는 동안 동기 복제 쓰기가 잠시 멈출 수 있다 (스크립트가 대기 시간을 잰다). 접수가 적은 때 실행한다.
+- 읽기 전용 상태 확인: `bash config/db/setup-db-tls.sh status <DB1> <DB2>`
+

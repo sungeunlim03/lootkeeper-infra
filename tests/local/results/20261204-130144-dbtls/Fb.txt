@@ -1,0 +1,15 @@
+
+== 0. 역할 확인
+db-1 recovery=f (f), db-2 recovery=t (t), 복제=sync (sync)
+NOTICE:  relation "lk_sync_probe" already exists, skipping
+현재 db-2 primary_conninfo: host=127.0.0.2 port=5432 user=replicator application_name=db2 passfile=/var/lib/postgresql/.pgpass
+바꿀 값:                  host=127.0.0.2 port=5432 user=replicator application_name=db2 passfile=/var/lib/postgresql/.pgpass sslmode=verify-full sslrootcert=/etc/postgresql/16/standby/tls/ca.crt
+현재 복제 연결(db-1 에서): 2026-12-04 04:02:31.729608+00|t|TLSv1.3|sync
+
+== 적용
+  이전 값 보관: /var/backups/lootkeeper-primary_conninfo.before
+  db-2 설정 변경·reload
+  30초 안에 새 복제 연결이 TLS·sync 로 붙지 않음 (마지막 상태: 연결 없음, 2초 넘게 멈춘 커밋 7회)
+  ↩ primary_conninfo 를 이전 값으로 되돌림 → 복제 복구 확인
+  새 복제 연결: t|TLSv1.3|sync (0초 안에 확인, 동기 복제 커밋 1회 중 최대 32 ms, 2초 넘게 멈춘 커밋 0회)
+판정: 실패 (설정은 이전 값으로 되돌림)

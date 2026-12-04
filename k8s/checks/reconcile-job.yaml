@@ -21,8 +21,8 @@ spec:
         - name: reconcile
           image: IMAGE_REF
           command: ["python", "/e2e/reconcile.py", "--ledger", "/e2e/ledger.jsonl",
-                    "--lk-dsn", "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_audit target_session_attrs=primary connect_timeout=5",
-                    "--game-dsn", "host=$(DB_HOSTS) port=5432 dbname=gamedb user=lk_audit target_session_attrs=primary connect_timeout=5",
+                    "--lk-dsn", "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_audit target_session_attrs=primary connect_timeout=5 sslmode=verify-full sslrootcert=/var/run/lk/ca/ca.crt",
+                    "--game-dsn", "host=$(DB_HOSTS) port=5432 dbname=gamedb user=lk_audit target_session_attrs=primary connect_timeout=5 sslmode=verify-full sslrootcert=/var/run/lk/ca/ca.crt",
                     "--expect-count", "EXPECT"]
           env:
             - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
@@ -30,7 +30,9 @@ spec:
           volumeMounts:
             - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
             - {name: e2e, mountPath: /e2e, readOnly: true}
+            - {name: db-ca, mountPath: /var/run/lk/ca, readOnly: true}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
       volumes:
         - {name: db-password, secret: {secretName: lk-audit-db, defaultMode: 0440}}
         - {name: e2e, configMap: {name: e2e-RUN_ID}}
+        - {name: db-ca, configMap: {name: lk-db-ca}}

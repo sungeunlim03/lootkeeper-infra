@@ -1,0 +1,19 @@
+
+== 0. 역할 확인
+db-1 recovery=f (f), db-2 recovery=t (t), 복제=sync (sync)
+
+== db-2 인증서 적용
+  보관: /var/backups/lootkeeper-pg-20261204-130224-DM1K
+  설치·reload 완료 (판정은 새 연결에서)
+  새 연결: 지문 A3:0A:89:F5:3D:AB:B2:02… / CA 검증 0 (ok) / TLSv1.3
+  기대:     지문 A3:0A:89:F5:3D:AB:B2:02… / CA 검증 0 (ok) / TLSv1.2 이상
+  [OK] db-2 새 인증서 적용 확인
+
+== db-1 인증서 적용
+  보관: /var/backups/lootkeeper-pg-20261204-130225-RFBR
+  설치·reload 완료 (판정은 새 연결에서)
+  새 연결: 지문 34:D2:12:28:02:D0:F6:98… / CA 검증 64 (IP address mismatch) / TLSv1.3
+  기대:     지문 65:47:A1:51:84:8E:49:F4… / CA 검증 0 (ok) / TLSv1.2 이상
+  [NG] db-1 새 연결에서 새 인증서가 확인되지 않음 → 되돌림
+  ↩ 보관본(/var/backups/lootkeeper-pg-20261204-130225-RFBR)으로 되돌림
+  되돌린 뒤 제공 인증서: 34:D2:12:28:02:D0:F6:98…

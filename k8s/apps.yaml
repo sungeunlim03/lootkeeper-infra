@@ -1,6 +1,7 @@
 # LootKeeper 앱 배포 (설계 문서 3장)
 # - IMAGE_REF 는 deploy.sh 가 digest 로 고정한 이미지 주소로 바꿔 넣는다 (태그만 쓰면 같은 이름에 다른 이미지가 올 수 있음)
 # - DB 주소는 ConfigMap lk-db(hosts), 비밀번호는 앱별 Secret 을 파일로 붙인다 (DSN·환경 변수에 비밀번호 없음)
+# - DB 접속은 sslmode=verify-full: 시험용 CA(ConfigMap lk-db-ca)로 DB 서버 인증서와 IP 를 검증 (config/db/setup-db-tls.sh certs 단계가 먼저)
 # - Secret 파일 권한 0440 + fsGroup 10001 → 앱 사용자(UID 10001)만 그룹으로 읽는다 (로컬 시험 P6 과 같은 구성)
 # - readinessProbe 는 /healthz: DB 장애 때도 receiver 가 서비스에 남아 503 을 돌려줘야 결제사가 재시도한다 (설계 5-1)
 apiVersion: apps/v1
@@ -32,11 +33,12 @@ spec:
           ports: [{containerPort: 8080, name: http}]
           env:
             - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
-            - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_receiver target_session_attrs=read-write connect_timeout=3"}
+            - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_receiver target_session_attrs=read-write connect_timeout=3 sslmode=verify-full sslrootcert=/var/run/lk/ca/ca.crt"}
             - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
             - {name: WEBHOOK_SECRETS_FILE, value: /var/run/lk/webhook/secrets}
           volumeMounts:
             - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
+            - {name: db-ca, mountPath: /var/run/lk/ca, readOnly: true}
             - {name: webhook, mountPath: /var/run/lk/webhook, readOnly: true}
             - {name: tmp, mountPath: /tmp}
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5, failureThreshold: 2}
@@ -50,6 +52,7 @@ spec:
             capabilities: {drop: [ALL]}
       volumes:
         - {name: db-password, secret: {secretName: lk-receiver-db, defaultMode: 0440}}
+        - {name: db-ca, configMap: {name: lk-db-ca}}
         - {name: webhook, secret: {secretName: lk-webhook, defaultMode: 0440}}
         - {name: tmp, emptyDir: {}}
 ---
@@ -81,11 +84,12 @@ spec:
           command: ["python", "-m", "lootkeeper.dispatcher"]
           env:
             - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
-            - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_dispatcher target_session_attrs=read-write connect_timeout=3"}
+            - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_dispatcher target_session_attrs=read-write connect_timeout=3 sslmode=verify-full sslrootcert=/var/run/lk/ca/ca.crt"}
             - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
             - {name: ITEM_SERVER_URL, value: "http://item-server.game.svc.cluster.local:8080"}
           volumeMounts:
             - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
+            - {name: db-ca, mountPath: /var/run/lk/ca, readOnly: true}
             - {name: tmp, mountPath: /tmp}
           resources:
             requests: {cpu: 100m, memory: 128Mi}
@@ -96,6 +100,7 @@ spec:
             capabilities: {drop: [ALL]}
       volumes:
         - {name: db-password, secret: {secretName: lk-dispatcher-db, defaultMode: 0440}}
+        - {name: db-ca, configMap: {name: lk-db-ca}}
         - {name: tmp, emptyDir: {}}
 ---
 apiVersion: apps/v1
@@ -127,10 +132,11 @@ spec:
           ports: [{containerPort: 8080, name: http}]
           env:
             - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
-            - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_status target_session_attrs=read-write connect_timeout=3"}
+            - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_status target_session_attrs=read-write connect_timeout=3 sslmode=verify-full sslrootcert=/var/run/lk/ca/ca.crt"}
             - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
           volumeMounts:
             - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
+            - {name: db-ca, mountPath: /var/run/lk/ca, readOnly: true}
             - {name: tmp, mountPath: /tmp}
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5, failureThreshold: 2}
           livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, failureThreshold: 3}
@@ -143,6 +149,7 @@ spec:
             capabilities: {drop: [ALL]}
       volumes:
         - {name: db-password, secret: {secretName: lk-status-db, defaultMode: 0440}}
+        - {name: db-ca, configMap: {name: lk-db-ca}}
         - {name: tmp, emptyDir: {}}
 ---
 apiVersion: apps/v1
@@ -174,11 +181,12 @@ spec:
           ports: [{containerPort: 8080, name: http}]
           env:
             - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
-            - {name: GAME_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=gamedb user=game_item target_session_attrs=read-write connect_timeout=3"}
+            - {name: GAME_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=gamedb user=game_item target_session_attrs=read-write connect_timeout=3 sslmode=verify-full sslrootcert=/var/run/lk/ca/ca.crt"}
             - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
             - {name: FAULT_INJECTION, value: "0"}
           volumeMounts:
             - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
+            - {name: db-ca, mountPath: /var/run/lk/ca, readOnly: true}
             - {name: tmp, mountPath: /tmp}
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5, failureThreshold: 2}
           livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, failureThreshold: 3}
@@ -191,6 +199,7 @@ spec:
             capabilities: {drop: [ALL]}
       volumes:
         - {name: db-password, secret: {secretName: game-item-db, defaultMode: 0440}}
+        - {name: db-ca, configMap: {name: lk-db-ca}}
         - {name: tmp, emptyDir: {}}
 ---
 # 외부 진입: NodePort (lb VM 의 Nginx 가 워커 3대의 이 포트로 분산, 설계 1장)

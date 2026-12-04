@@ -78,3 +78,13 @@ python3 -u tests/local/test_audit_reconcile.py
   (R3: 기존 판정만 쓰면 접수 0건이 ok=true 로 통과함을 함께 기록)
 - M1: 발송 도구가 서명 키 파일로 서명하고, 사용자 ID 에 실행 접두어를 붙임
 - 건수 검사를 빼면 R2·R3 이 실패로 잡힘 (12/4 확인)
+
+## DB TLS 스크립트 시험 (12/4 추가)
+```bash
+bash tests/local/test_db_tls.sh     # root, Ubuntu postgresql-16 + postgresql-common
+```
+- 한 기계에 클러스터 두 개(db-1 역할 primary, db-2 역할 동기 standby)를 만들고, `tests/local/dbtls_fake/` 의 가짜 ssh·sudo·systemctl 로 실제 `config/db/setup-db-tls.sh` 를 실행한다
+- N 정상 순서(certs → replication → enforce), I 처음부터 hostssl 인 새 환경, F-a 키 불일치(reload 는 성공하지만 무시됨 → 되돌림), F-b 복제에 엉뚱한 CA(재접속 실패 → 되돌림, 그동안 커밋이 멈춘 횟수 기록), F-c pg_hba 오류 줄(되돌림)
+- 범위: 같은 기계라 출발지 주소·포트가 클라우드와 다르다. 클라우드와 같은 조건을 위해 Ubuntu 기본 루프백 복제 규칙은 주석 처리한다
+
+selfcheck 시험(`test_selfcheck.py`)에 S8~S11 추가: TLS 를 켠 시험 DB 에서 verify-full·hostssl 통과, 아직 host 인데 hostssl 요구·sslmode 기본값으로 verify-full 요구·엉뚱한 CA 는 실패로 잡음

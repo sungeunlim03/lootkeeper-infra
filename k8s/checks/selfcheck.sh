@@ -3,10 +3,11 @@
 # Job 은 실행마다 새 이름(RUN_ID)으로 만들고, 끝난 Job 은 1시간 뒤 자동 삭제(ttlSecondsAfterFinished)
 set -euo pipefail
 IMAGE="${1:?IMAGE 필요}"
+REQUIRE="${2:-}"   # 비우면 TLS 사용만 확인, "verify-full" 또는 "verify-full,hostssl"
 DIR="$(cd "$(dirname "$0")" && pwd)"
 RUN_ID=$(date +%H%M%S)
-sed -e "s#RUN_ID#$RUN_ID#g" -e "s#IMAGE_REF#$IMAGE#" "$DIR/db-selfcheck.yaml" | kubectl apply -f - >/dev/null
-echo "RUN_ID=$RUN_ID 시작 $(date '+%H:%M:%S')"
+sed -e "s#RUN_ID#$RUN_ID#g" -e "s#IMAGE_REF#$IMAGE#" -e "s#SELFCHECK_REQUIRE_VALUE#$REQUIRE#" "$DIR/db-selfcheck.yaml" | kubectl apply -f - >/dev/null
+echo "RUN_ID=$RUN_ID 시작 $(date '+%H:%M:%S'), 요구 조건: ${REQUIRE:-TLS 사용}"
 fail=0
 for j in lootkeeper/selfcheck-receiver lootkeeper/selfcheck-dispatcher lootkeeper/selfcheck-status game/selfcheck-item; do
   ns=${j%%/*}; job="${j##*/}-$RUN_ID"

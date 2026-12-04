@@ -1,0 +1,28 @@
+
+== 0. 역할 확인
+db-1 recovery=f (f), db-2 recovery=t (t), 복제=sync (sync)
+NOTICE:  relation "lk_sync_probe" already exists, skipping
+[db-1] 바꿀 규칙 (우리 블록의 host 줄):
+    없음 (이미 hostssl)
+[db-2] 바꿀 규칙 (우리 블록의 host 줄):
+    없음 (이미 hostssl)
+적용 전 평문 복제 연결 시도(대조군): psql: error: connection to server at "127.0.0.2", port 5432 failed: FATAL:  no pg_hba.conf entry for replication connection from host "127.0.0.1", user "replicator", no encryption
+
+== db-2 pg_hba: host → hostssl
+  보관: /var/backups/lootkeeper-pg-20261204-130212-exxz
+  [OK] 바꾼 줄 0 개, pg_hba 오류 0, 루프백 밖 평문(host) 규칙 0 (루프백 평문 규칙 3 개는 서버 자신의 관리 접속용 Ubuntu 기본값)
+
+== db-1 pg_hba: host → hostssl
+  보관: /var/backups/lootkeeper-pg-20261204-130213-p104
+  [OK] 바꾼 줄 0 개, pg_hba 오류 0, 루프백 밖 평문(host) 규칙 0 (루프백 평문 규칙 3 개는 서버 자신의 관리 접속용 Ubuntu 기본값)
+
+== 확인: 복제를 끊었다가 새 연결로 다시 붙는지 (hostssl 규칙으로)
+  db-1 에서 db2 복제 연결 종료
+  새 복제 연결: t|TLSv1.3|sync (0초 안에 확인, 동기 복제 커밋 1회 중 최대 29 ms, 2초 넘게 멈춘 커밋 0회)
+
+== 확인: 암호화 없는 접속 거부 (db-2 → db-1 복제 연결, sslmode=disable)
+  적용 후: psql: error: connection to server at "127.0.0.2", port 5432 failed: FATAL:  no pg_hba.conf entry for replication connection from host "127.0.0.1", user "replicator", no encryption
+  (적용 전: psql: error: connection to server at "127.0.0.2", port 5432 failed: FATAL:  no pg_hba.conf entry for replication connection from host "127.0.0.1", user "replicator", no encryption)
+  [OK] 서버가 평문 접속을 pg_hba 로 거부
+
+판정: 통과 - 우리 계정은 TLS 로만 접속 가능, 복제 새 연결도 TLS·sync

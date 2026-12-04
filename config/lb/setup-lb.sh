@@ -64,15 +64,20 @@ echo "  새 파일 임시 폴더에 올림"
 "${SSH[@]}" "sudo bash -s -- $STAGE $CONF" <<'REMOTE'
 set -u
 STAGE="$1"; CONF="$2"; TLSDIR=/etc/nginx/tls; LINK=/etc/nginx/sites-enabled/default
+trap 'rm -rf "$STAGE"' EXIT   # 성공·실패·중단 어느 경우든 새 키 사본이 든 임시 폴더를 남기지 않음
 # 실행마다 새 폴더 (같은 초에 두 번 실행해도 이전 실행의 "없었음" 표시가 섞이지 않게)
 mkdir -p /var/backups/lootkeeper-lb
 B=$(mktemp -d "/var/backups/lootkeeper-lb/$(date +%Y%m%d-%H%M%S)-XXXX") || { echo "  보관 폴더를 만들지 못함 → 아무것도 바꾸지 않고 중단"; exit 1; }
 chmod 700 "$B"
 # 보관: 파일이 있었는지까지 기록 (없던 파일은 복원 때 지운다)
+# 보관이 하나라도 실패하면 운영 파일을 건드리기 전에 중단한다 (되돌릴 근거가 없는 교체는 하지 않음)
 for f in "$CONF" "$TLSDIR/lb.crt" "$TLSDIR/lb.key"; do
-  n=$(basename "$f"); if [ -e "$f" ]; then cp -a "$f" "$B/$n"; else touch "$B/$n.absent"; fi
+  n=$(basename "$f")
+  if [ -e "$f" ]; then cp -a "$f" "$B/$n" || { echo "  보관 실패: $f → 아무것도 바꾸지 않고 중단"; exit 1; }
+  else touch "$B/$n.absent" || { echo "  보관 실패: $n.absent → 아무것도 바꾸지 않고 중단"; exit 1; }; fi
 done
-if [ -L "$LINK" ]; then readlink "$LINK" > "$B/default.link"; else touch "$B/default.absent"; fi
+if [ -L "$LINK" ]; then readlink "$LINK" > "$B/default.link" || { echo "  보관 실패: 기본 사이트 링크 → 아무것도 바꾸지 않고 중단"; exit 1; }
+else touch "$B/default.absent" || { echo "  보관 실패: 기본 사이트 링크 표시 → 아무것도 바꾸지 않고 중단"; exit 1; }; fi
 echo "  보관: $B"
 restore() {
   echo "  ↩ 되돌림: $1"
@@ -92,7 +97,6 @@ if ! nginx -t 2>&1 | sed 's/^/  /'; then :; fi
 nginx -t >/dev/null 2>&1 || restore "nginx -t 실패 (문법 오류 또는 인증서·키 불일치)"
 systemctl reload nginx || restore "reload 실패"
 systemctl is-active --quiet nginx || restore "reload 뒤 nginx 가 동작하지 않음"
-rm -rf "$STAGE"
 echo "  reload 완료"
 REMOTE
 sleep 1

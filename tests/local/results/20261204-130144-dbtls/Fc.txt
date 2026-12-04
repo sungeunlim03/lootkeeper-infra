@@ -1,0 +1,21 @@
+
+== 0. 역할 확인
+db-1 recovery=f (f), db-2 recovery=t (t), 복제=sync (sync)
+NOTICE:  relation "lk_sync_probe" already exists, skipping
+[db-1] 바꿀 규칙 (우리 블록의 host 줄):
+    host replication replicator 127.0.0.2/32 scram-sha-256
+    host replication replicator 127.0.0.3/32 scram-sha-256
+    host replication replicator 127.0.0.1/32 scram-sha-256
+    host lootkeeper lk_receiver 127.0.0.4/32 scram-sha-256
+    host lootkeeper lk_x 999.0.0.1/32 scram-sha-256
+[db-2] 바꿀 규칙 (우리 블록의 host 줄):
+    host replication replicator 127.0.0.2/32 scram-sha-256
+    host replication replicator 127.0.0.3/32 scram-sha-256
+    host replication replicator 127.0.0.1/32 scram-sha-256
+    host lootkeeper lk_receiver 127.0.0.4/32 scram-sha-256
+    host lootkeeper lk_x 999.0.0.1/32 scram-sha-256
+적용 전 평문 복제 연결 시도(대조군): psql: error: connection to server at "127.0.0.2", port 5432 failed: fe_sendauth: no password supplied
+
+== db-2 pg_hba: host → hostssl
+  보관: /var/backups/lootkeeper-pg-20261204-130323-SijJ
+  [NG] pg_hba 오류 줄 1, 루프백 밖 평문(host) 규칙 0 → 되돌림

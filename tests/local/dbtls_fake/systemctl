@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# 가짜 systemctl: reload postgresql → 이 호스트에 해당하는 클러스터만 reload
+case "$*" in "reload postgresql") pg_ctlcluster 16 "$LKCLUSTER" reload ;; *) exit 0 ;; esac

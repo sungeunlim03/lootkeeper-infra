@@ -48,14 +48,16 @@ git -C "$ROOT" check-ignore -q "$SECRETS" && echo "확인: secrets/db.env 는 Gi
 step "1. 접속 확인"
 for h in "$DB1" "$DB2"; do $SSH "ubuntu@$h" "cloud-init status --wait >/dev/null; cat /etc/lootkeeper-role"; done
 
-# pg_hba 블록: 복제는 DB 두 대끼리만, 앱 계정은 워커 노드 IP에서만
+# pg_hba 블록: 복제는 DB 두 대끼리만, 앱 계정은 워커 노드 IP에서만, 모두 TLS 접속만(hostssl)
+# (12/4 변경: 처음부터 hostssl. 이 단계에서는 Ubuntu 기본 인증서로 암호화되고, 시험용 CA 인증서·인증서 검증은
+#  다음 단계 config/db/setup-db-tls.sh certs → replication 에서 붙인다. 구축 순서는 README 참고)
 HBA="# BEGIN lootkeeper
-host replication replicator $DB1/32 scram-sha-256
-host replication replicator $DB2/32 scram-sha-256"
+hostssl replication replicator $DB1/32 scram-sha-256
+hostssl replication replicator $DB2/32 scram-sha-256"
 for w in $WORKERS; do
   HBA="$HBA
-host lootkeeper lk_receiver,lk_dispatcher,lk_status $w/32 scram-sha-256
-host gamedb     game_item                          $w/32 scram-sha-256"
+hostssl lootkeeper lk_receiver,lk_dispatcher,lk_status $w/32 scram-sha-256
+hostssl gamedb     game_item                          $w/32 scram-sha-256"
 done
 HBA="$HBA
 # END lootkeeper"

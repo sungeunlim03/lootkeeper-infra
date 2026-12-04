@@ -1,0 +1,87 @@
+[
+  {
+    "case": "S0 setup-db.sh 에서 읽은 권한 문",
+    "pass": true,
+    "detail": "postgres 4개, lootkeeper 3개, gamedb 2개"
+  },
+  {
+    "case": "S1 lk_receiver 기대 권한",
+    "pass": true,
+    "detail": "종료 코드 0, NG 0줄"
+  },
+  {
+    "case": "S1 lk_dispatcher 기대 권한",
+    "pass": true,
+    "detail": "종료 코드 0, NG 0줄"
+  },
+  {
+    "case": "S1 lk_status 기대 권한",
+    "pass": true,
+    "detail": "종료 코드 0, NG 0줄"
+  },
+  {
+    "case": "S1 game_item 기대 권한",
+    "pass": true,
+    "detail": "종료 코드 0, NG 0줄"
+  },
+  {
+    "case": "S2 시험 후 남은 데이터",
+    "pass": true,
+    "detail": "events/grants/inventory = 0/0/0"
+  },
+  {
+    "case": "S3 권한을 넓히면 잡아냄",
+    "pass": true,
+    "detail": "종료 코드 1"
+  },
+  {
+    "case": "S4 권한을 좁히면 잡아냄",
+    "pass": true,
+    "detail": "종료 코드 1"
+  },
+  {
+    "case": "S5 출발지가 노드 IP 와 다르면 잡아냄",
+    "pass": true,
+    "detail": "종료 코드 1"
+  },
+  {
+    "case": "S6 접속 오류 판정",
+    "pass": true,
+    "detail": "pg_hba 거부=denied, 닫힌 포트=unknown, 응답 없는 주소=unknown"
+  },
+  {
+    "case": "S8 hostssl + verify-full",
+    "pass": true,
+    "detail": "종료 코드 0"
+  },
+  {
+    "case": "S8b game_item hostssl + verify-full",
+    "pass": true,
+    "detail": "종료 코드 0"
+  },
+  {
+    "case": "S9 아직 host 인데 hostssl 요구 → 실패",
+    "pass": true,
+    "detail": "종료 코드 1"
+  },
+  {
+    "case": "S10 verify-full 요구인데 sslmode 기본값 → 실패",
+    "pass": true,
+    "detail": "종료 코드 1"
+  },
+  {
+    "case": "S11 엉뚱한 CA 로 verify-full → 실패",
+    "pass": true,
+    "detail": "종료 코드 1"
+  },
+  {
+    "case": "S7 DB 중단을 거부로 오판하지 않음",
+    "pass": true,
+    "detail": "종료 코드 1"
+  },
+  {
+    "case": "출력·서버 로그에 비밀번호 원문 없음",
+    "pass": true,
+    "detail": "확인"
+  }
+]

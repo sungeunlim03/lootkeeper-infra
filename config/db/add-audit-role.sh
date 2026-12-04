@@ -31,7 +31,7 @@ echo "db-1 recovery=$r1 (f 여야 함), db-2 recovery=$r2 (t 여야 함), 복제
 NW=$(echo $WORKERS | wc -w | tr -d ' ')
 HBA="# BEGIN lootkeeper-audit"
 for w in $WORKERS; do HBA="$HBA
-host lootkeeper,gamedb lk_audit $w/32 scram-sha-256"; done
+hostssl lootkeeper,gamedb lk_audit $w/32 scram-sha-256"; done   # TLS 접속만 (12/4)
 HBA="$HBA
 # END lootkeeper-audit"
 

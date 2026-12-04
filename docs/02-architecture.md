@@ -298,7 +298,7 @@ v0.1의 "30,000건을 100건/초로 5분" 계산은 (1) 1분 피크를 10분 내
 - [x] 앱 이미지: **[검증·클라우드]** GitHub Actions 에서 linux/amd64 빌드 → GHCR(공개 패키지, 저장소는 비공개), 배포는 digest 고정. 이미지 안 파일·실행 사용자(UID 10001)·비밀 파일 없음을 빌드 단계에서 확인, 워커 3대 모두 pull·실행 성공 (`evidence/12-04_이미지pull_DB점검_selfcheck.txt`)
 - [x] 비밀 값 전달: DB 비밀번호·웹훅 서명 키를 앱별 Secret 으로 만들고 파일(0440, 그룹 10001)로 붙임. Git·이미지·명령 인자·출력 로그에 남기지 않음. 클러스터 Secret(etcd)에는 저장되며 저장 시 암호화 여부는 미확인
 - [x] Pod → DB: **[검증·클라우드]** 앱 계정 4개 SCRAM 접속, 허용 작업 성공·금지 작업 권한 오류·다른 DB 는 pg_hba 거부. DB 가 본 출발지는 Pod IP(192.168.x)가 아니라 노드 IP → Calico 주소 변환이 노드 IP 허용 규칙과 맞음. 이번 시험 Pod 는 워커 2대에만 떠서 나머지 1대는 미확인
-- [ ] TLS: 접속은 TLS 1.3 으로 맺어졌지만 클라이언트 기본값(sslmode=prefer) 때문. 서버 강제(hostssl)·인증서 검증은 미적용
+- [ ] DB TLS: 지금 접속은 TLS 1.3 이지만 클라이언트 기본값(sslmode=prefer)과 Ubuntu 기본 인증서 때문. 서버 강제(hostssl)·인증서 검증은 `config/db/setup-db-tls.sh`(certs → replication → enforce)로 적용 예정 — [검증·로컬] 12/12, 클라우드 미적용
 - [x] 앱 배포: **[실행·클라우드]** 4종 × 2개 Pod Running, DB 접속 세션의 출발지로 워커 3대 모두에서 Pod → DB 접속 확인 (`evidence/12-04_앱배포_DB접속세션.txt`)
 - [x] 대조 전용 계정 `lk_audit`: **[검증·클라우드]** 세 테이블 SELECT 만, 기본 읽기 전용, 워커 IP 에서만 허용. setup-db.sh 를 다시 돌리지 않는 별도 추가 스크립트(plan → --apply, 자동 판정) (`evidence/12-04_감사계정_적용.txt`)
 - [x] **정상 흐름 한 바퀴: [검증·클라우드]** 모의 결제사(k6 VM) → receiver(NodePort) → DB → dispatcher → item-server → status-api → 대조 Job. 서로 다른 이벤트 100건: 발송·접수·저장·처리 완료·지급 모두 100, 결제 ID별 사용자·상품·수량·인벤토리 불일치 0, 재시도 0 (`tests/cloud/results/1204-020426/report.md`)

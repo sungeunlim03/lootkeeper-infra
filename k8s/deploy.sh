@@ -5,7 +5,7 @@
 #
 #   prepare   : 네임스페이스, DB 주소 ConfigMap, 앱별 Secret 생성·갱신
 #   pull-test : 워커마다 이미지 pull·실행 확인
-#   selfcheck : 앱 계정 4개로 Pod 에서 DB 접속·출발지·권한 확인
+#   selfcheck : 앱 계정 4개로 Pod 에서 DB 접속·출발지·권한·TLS 확인 (SELFCHECK_REQUIRE=verify-full,hostssl 로 엄격하게)
 #   apps      : 앱 배포 (receiver·dispatcher·status-api·item-server)
 #   status    : 배포 상태 보기
 #
@@ -58,6 +58,15 @@ case "$STEP" in
     for ns in lootkeeper game lk-audit; do
       "${SSH[@]}" "kubectl -n $ns create configmap lk-db --from-literal=hosts=$HOSTS --dry-run=client -o yaml | kubectl apply -f - >/dev/null && echo '  ConfigMap $ns/lk-db 적용'"
     done
+    echo "== DB 서버 인증서를 검증할 시험용 CA (공개 정보, ConfigMap lk-db-ca)"
+    CA="$ROOT/secrets/tls/ca.crt"
+    if [ -f "$CA" ]; then
+      for ns in lootkeeper game lk-audit; do
+        "${SSH[@]}" "kubectl -n $ns create configmap lk-db-ca --from-file=ca.crt=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - >/dev/null && echo '  ConfigMap $ns/lk-db-ca 적용'" < "$CA"
+      done
+    else
+      echo "  중단: secrets/tls/ca.crt 없음 (config/tls/make-certs.sh 먼저). 앱은 verify-full 로 접속하므로 CA 가 필요"; exit 1
+    fi
     echo "== 앱별 Secret (각 앱은 자기 비밀번호만 받는다)"
     put_secret lootkeeper lk-receiver-db   password "$RECEIVER_PW"
     put_secret lootkeeper lk-dispatcher-db password "$DISPATCHER_PW"
@@ -79,7 +88,7 @@ case "$STEP" in
     ;;
   selfcheck)
     need_image; sync_manifests
-    "${SSH[@]}" "bash ~/lk-k8s/checks/selfcheck.sh '$IMAGE'"
+    "${SSH[@]}" "bash ~/lk-k8s/checks/selfcheck.sh '$IMAGE' '${SELFCHECK_REQUIRE:-}'"
     ;;
   apps)
     need_image; sync_manifests

@@ -12,6 +12,10 @@ selfcheck 가 실패(종료 코드 1)로 잡아내는지 본다.
 | S5 노드 IP 를 다르게 알려 줌 | 출발지 확인 실패 |
 | S6 접속 오류 판정 (실제 예외로) | pg_hba 거부만 "거부", 닫힌 포트·응답 없는 주소는 "판정 불가" |
 | S7 DB 가 꺼진 상태에서 selfcheck | 다른 DB 시험이 통과로 나오지 않고 전체 실패 |
+| S8 hostssl + verify-full, SELFCHECK_REQUIRE=verify-full,hostssl | 통과 (서버 인증서 검증, 평문 거부 확인) |
+| S9 pg_hba 가 아직 host 인데 hostssl 요구 | 실패 ("허용됨 (막혀야 함)") |
+| S10 verify-full 요구인데 DSN 이 sslmode 기본값 | 실패 |
+| S11 verify-full 인데 엉뚱한 CA | 실패 (DB 접속 실패) |
 
 실행 (root, PostgreSQL 16): python3 -u tests/local/test_selfcheck.py
 """
@@ -23,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -66,17 +71,49 @@ def setup_sql_from_script():
     return blocks
 
 
+def make_tls():
+    """시험용 CA 와 127.0.0.1 서버 인증서 (config/tls/make-certs.sh 와 같은 방식)."""
+    t = WORK / "tls"; t.mkdir(); os.chmod(t, 0o755)
+    def run(*a): subprocess.run(a, check=True, capture_output=True, cwd=t)
+    for name in ("ca", "other-ca"):
+        run("openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", f"{name}.key")
+        (t / f"{name}.cnf").write_text("[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=" + name +
+                                       "\n[v3]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n")
+        run("openssl", "req", "-x509", "-new", "-key", f"{name}.key", "-days", "2", "-config", f"{name}.cnf",
+            "-extensions", "v3", "-out", f"{name}.crt")
+    run("openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "server.key")
+    run("openssl", "req", "-new", "-key", "server.key", "-subj", "/CN=lootkeeper-db-test", "-out", "server.csr")
+    (t / "server.ext").write_text("basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n")
+    run("openssl", "x509", "-req", "-in", "server.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial",
+        "-days", "2", "-extfile", "server.ext", "-out", "server.crt")
+    shutil.chown(t / "server.key", "postgres"); os.chmod(t / "server.key", 0o600)
+    for f in ("ca.crt", "other-ca.crt", "server.crt"):
+        os.chmod(t / f, 0o644)
+    return t
+
+
+HBA_BASE = ("local all postgres trust\n"
+            "{t} lootkeeper lk_receiver,lk_dispatcher,lk_status 127.0.0.1/32 scram-sha-256\n"
+            "{t} gamedb     game_item                          127.0.0.1/32 scram-sha-256\n")
+
+
+def set_hba(rule_type):
+    (PGDATA / "pg_hba.conf").write_text(HBA_BASE.format(t=rule_type))
+    subprocess.run(["runuser", "-u", "postgres", "--", str(PGBIN / "pg_ctl"), "-D", str(PGDATA), "reload"],
+                   check=True, capture_output=True)
+    time.sleep(0.5)
+
+
 def start():
     PGDATA.mkdir(); shutil.chown(PGDATA, "postgres", "postgres"); os.chmod(PGDATA, 0o700); shutil.chown(WORK, "postgres")
     subprocess.run(["runuser", "-u", "postgres", "--", str(PGBIN / "initdb"), "-D", str(PGDATA), "-U", "postgres",
                     "--auth-local=trust", "--auth-host=scram-sha-256"], check=True, capture_output=True)
     # setup-db.sh 와 같은 모양의 pg_hba: 앱 계정은 자기 DB 에만, 허용 주소(여기서는 127.0.0.1)에서만
-    (PGDATA / "pg_hba.conf").write_text(
-        "local all postgres trust\n"
-        "host lootkeeper lk_receiver,lk_dispatcher,lk_status 127.0.0.1/32 scram-sha-256\n"
-        "host gamedb     game_item                          127.0.0.1/32 scram-sha-256\n")
+    (PGDATA / "pg_hba.conf").write_text(HBA_BASE.format(t="host"))
+    tls = make_tls()
     subprocess.run(["runuser", "-u", "postgres", "--", str(PGBIN / "pg_ctl"), "-D", str(PGDATA), "-l", str(PGLOG),
-                    "-w", "start", "-o", f"-p {PORT} -k {WORK} -c listen_addresses=127.0.0.1"],
+                    "-w", "start", "-o", f"-p {PORT} -k {WORK} -c listen_addresses=127.0.0.1 -c ssl=on "
+                    f"-c ssl_cert_file={tls}/server.crt -c ssl_key_file={tls}/server.key -c ssl_min_protocol_version=TLSv1.2"],
                    check=True, capture_output=True)
     roles = "".join(f"CREATE ROLE {r} LOGIN PASSWORD '{PW[r]}';\n" for r in ROLES)
     pg(input=roles + "CREATE DATABASE lootkeeper;\nCREATE DATABASE gamedb;\n")
@@ -92,14 +129,15 @@ def stop():
                    capture_output=True)
 
 
-def selfcheck(role, node_ip="127.0.0.1"):
+def selfcheck(role, node_ip="127.0.0.1", dsn_extra="", require=""):
     db, dsn_env = ROLES[role]
     f = WORK / "secret" / role
     f.parent.mkdir(exist_ok=True); os.chmod(f.parent, 0o755)
     f.write_text(PW[role]); os.chown(f, 0, UID); os.chmod(f, 0o440)  # K8s Secret 볼륨과 같은 권한
     env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp", "DB_PASSWORD_FILE": str(f), "NODE_NAME": "local",
            "NODE_IP": node_ip, "POD_IP": "127.0.0.1",
-           dsn_env: f"host=127.0.0.1 port={PORT} dbname={db} user={role} target_session_attrs=read-write connect_timeout=3"}
+           "SELFCHECK_REQUIRE": require,
+           dsn_env: f"host=127.0.0.1 port={PORT} dbname={db} user={role} target_session_attrs=read-write connect_timeout=3 {dsn_extra}".strip()}
     code = (f"import sys, runpy; sys.path.insert(0, {str(WORK)!r}); "
             "runpy.run_module('lootkeeper.selfcheck', run_name='__main__')")
     r = subprocess.run([sys.executable, "-I", "-c", code, "--role", role, "--dsn-env", dsn_env], env=env,
@@ -161,6 +199,28 @@ def main():
                 got[name] = classify_connect_error(exc)[0]
         check("S6 접속 오류 판정", all(got[n] == w for n, (_, w) in cases.items()),
               ", ".join(f"{n}={got[n]}" for n in cases))
+
+        # S8~S11: TLS (서버 인증서 검증, 평문 거부)
+        T = WORK / "tls"
+        vf = f"sslmode=verify-full sslrootcert={T}/ca.crt"
+        set_hba("hostssl")
+        rc, out = selfcheck("lk_receiver", dsn_extra=vf, require="verify-full,hostssl")
+        logs.append(f"### S8 hostssl + verify-full (종료 코드 {rc})\n```\n{out.strip()}\n```")
+        check("S8 hostssl + verify-full", rc == 0 and "[OK] 서버 인증서 검증으로 접속" in out and "서버가 거부 (no encryption)" in out,
+              f"종료 코드 {rc}")
+        rc, out = selfcheck("game_item", dsn_extra=vf, require="verify-full,hostssl")
+        check("S8b game_item hostssl + verify-full", rc == 0, f"종료 코드 {rc}")
+        set_hba("host")
+        rc, out = selfcheck("lk_receiver", dsn_extra=vf, require="verify-full,hostssl")
+        logs.append(f"### S9 host 규칙인데 hostssl 요구 (종료 코드 {rc})\n```\n{out.strip()}\n```")
+        check("S9 아직 host 인데 hostssl 요구 → 실패", rc == 1 and "[NG] 암호화 없는 접속(sslmode=disable): 허용됨" in out, f"종료 코드 {rc}")
+        set_hba("hostssl")
+        rc, out = selfcheck("lk_receiver", dsn_extra="", require="verify-full")
+        check("S10 verify-full 요구인데 sslmode 기본값 → 실패", rc == 1 and "[NG] 서버 인증서 검증으로 접속" in out, f"종료 코드 {rc}")
+        rc, out = selfcheck("lk_receiver", dsn_extra=f"sslmode=verify-full sslrootcert={T}/other-ca.crt", require="verify-full")
+        logs.append(f"### S11 엉뚱한 CA (종료 코드 {rc})\n```\n{out.strip()}\n```")
+        check("S11 엉뚱한 CA 로 verify-full → 실패", rc == 1 and "[NG] DB 접속 실패" in out, f"종료 코드 {rc}")
+        set_hba("host")
 
         # S7: DB 를 끈 상태 → 다른 DB 시험이 "거부(통과)"로 나오면 안 된다
         stop()

@@ -6,6 +6,9 @@
 - 데이터를 바꾸지 않는다: 허용 작업은 트랜잭션 안에서 실행한 뒤 되돌리고(ROLLBACK),
   UPDATE·DELETE 는 WHERE false 로 행을 건드리지 않는다. 권한 검사는 행이 없어도 실행 시작 시점에 일어난다.
 - 기대와 다르면 종료 코드 1.
+- TLS: 항상 TLS 사용을 확인한다. 환경 변수 SELFCHECK_REQUIRE 에 쉼표로 더 엄격한 조건을 줄 수 있다
+    verify-full  DSN 이 sslmode=verify-full 이고 그 설정으로 접속 성공 (서버 인증서·이름 검증)
+    hostssl      같은 계정으로 암호화 없이(sslmode=disable) 접속하면 서버가 "no encryption" 으로 거부
 """
 import argparse
 import os
@@ -76,6 +79,10 @@ def main():
     a = ap.parse_args()
     exp = EXPECT[a.role]
     dsn = env(a.dsn_env)
+    require = {r.strip() for r in os.environ.get("SELFCHECK_REQUIRE", "").split(",") if r.strip()}
+    unknown = require - {"verify-full", "hostssl"}
+    if unknown:
+        raise SystemExit(f"SELFCHECK_REQUIRE 에 모르는 값: {sorted(unknown)}")
     problems = []
 
     def line(ok, text):
@@ -83,7 +90,8 @@ def main():
         if not ok:
             problems.append(text)
 
-    print(f"== selfcheck role={a.role} node={os.environ.get('NODE_NAME', '?')} pod_ip={os.environ.get('POD_IP', '?')}")
+    print(f"== selfcheck role={a.role} node={os.environ.get('NODE_NAME', '?')} pod_ip={os.environ.get('POD_IP', '?')} "
+          f"require={','.join(sorted(require)) or '기본(TLS 사용)'}")
 
     # 1) Secret 파일: 앱 사용자(UID)가 읽을 수 있는지, 권한은 어떤지 (내용은 출력하지 않음)
     pw_file = os.environ.get("DB_PASSWORD_FILE")
@@ -119,7 +127,12 @@ def main():
                 line(client == node_ip, f"DB 가 본 출발지 = 이 Pod 가 뜬 노드 IP ({'같음' if client == node_ip else '다름'}, "
                                         f"Pod IP 와 {'같음' if client == pod_ip else '다름'})")
             line(in_recovery is False, "쓰기 가능한 primary 에 접속 (target_session_attrs=read-write)")
-            print(f"     TLS: {'사용 중' if ssl else '사용 안 함'} (pg_hba 가 host 규칙이라 TLS 강제는 아직 아님)")
+            line(ssl is True, f"TLS 사용 ({ssl_ver or '없음'})")
+            sslmode = params.get("sslmode", "prefer(기본값)")
+            if "verify-full" in require:
+                line(sslmode == "verify-full", f"서버 인증서 검증으로 접속 (sslmode={sslmode}, sslrootcert={params.get('sslrootcert', '-')})")
+            else:
+                print(f"     [참고] sslmode={sslmode}")
 
             # 3) 권한: 허용 작업은 성공 후 되돌리고, 금지 작업은 권한 오류(42501)여야 한다
             for name in exp["allow"]:
@@ -140,6 +153,22 @@ def main():
                     line(False, f"금지 {name}: 권한 오류가 아닌 다른 오류 {type(exc).__name__}")
     except psycopg.OperationalError as exc:
         line(False, f"DB 접속 실패: {str(exc).splitlines()[-1]}")
+
+    # 3-1) 암호화 없는 접속: hostssl 이면 서버가 "no encryption" 으로 거부한다
+    plain = make_conninfo(dsn, sslmode="disable", connect_timeout=5)
+    try:
+        with psycopg.connect(plain, **kwargs):
+            plain_result = "allowed"
+    except psycopg.OperationalError as exc:
+        kind, why = classify_connect_error(exc)
+        plain_result = "rejected_no_encryption" if (kind == "denied" and "no encryption" in str(exc)) else f"other: {why}"
+    if "hostssl" in require:
+        line(plain_result == "rejected_no_encryption",
+             "암호화 없는 접속(sslmode=disable): " + {"allowed": "허용됨 (막혀야 함)",
+                                                    "rejected_no_encryption": "서버가 거부 (no encryption)"}.get(plain_result, f"판정 불가 - {plain_result}"))
+    else:
+        label = {"allowed": "허용됨 (아직 hostssl 아님)", "rejected_no_encryption": "서버가 거부 (no encryption)"}.get(plain_result, plain_result)
+        print(f"     [참고] 암호화 없는 접속(sslmode=disable): {label}")
 
     # 4) 다른 DB 접속은 서버가 "거부"해야 한다 (pg_hba·CONNECT 권한). 통신 실패는 통과로 치지 않는다
     other = make_conninfo(dsn, dbname=exp["other_db"], connect_timeout=5)

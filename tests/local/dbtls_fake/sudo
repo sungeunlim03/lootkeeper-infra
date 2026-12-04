@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# 가짜 sudo: root 로 실행 중인 시험에서 -E 는 무시, -u 사용자는 runuser 로
+[ "$1" = "-E" ] && shift
+if [ "$1" = "-u" ]; then u="$2"; shift 2; exec runuser -u "$u" -- "$@"; fi
+exec "$@"
