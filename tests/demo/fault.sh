@@ -5,7 +5,8 @@
 #
 #   item-stop    지급 서버(item-server) 중단: replicas 0  → 지급 대기가 쌓이고, 인벤토리 조회도 "조회 불가"
 #   item-start   지급 서버 복구: replicas 2               → dispatcher 재시도로 자동 지급
-#   net-cut      dispatcher → item-server 통신만 차단 (NetworkPolicy 교체) → item-server·인벤토리 조회는 정상, 지급만 멈춤
+#   net-cut      dispatcher → item-server 통신만 차단하는 NetworkPolicy 로 교체 → item-server·인벤토리 조회는 정상, 지급만 멈춰야 함
+#                (이 명령은 정책 내용까지만 확인한다. 실제 차단은 대기열 증가·지급 재시도 지표로 따로 확인)
 #   net-restore  통신 복구 (k8s/netpol.yaml 다시 적용)
 #   resend <주문번호>  같은 결제 알림을 한 번 더 보냄 (shop Pod 안에서만 가능) → receiver 가 duplicate 로 받아야 함
 #   status       item-server·NetworkPolicy·대기열 상태
@@ -40,7 +41,7 @@ case "$CMD" in
       froms=\$(kubectl -n game get networkpolicy item-server-ingress -o jsonpath='{.spec.ingress[0].from[*].podSelector.matchLabels.app}')
       echo \"허용 대상: \$froms\"
       case \" \$froms \" in *' dispatcher '*) echo '실패: 정책에 dispatcher 가 남아 있음' >&2; exit 1 ;; esac"
-    stamp "dispatcher → item-server 통신 차단 확인 (NetworkPolicy 에서 dispatcher 제외)" ;;
+    stamp "dispatcher 를 뺀 NetworkPolicy 적용 확인 (실제 차단 여부는 대기열 증가·지급 재시도로 확인할 것)" ;;
   net-restore)
     scp -q -o BatchMode=yes "$ROOT/k8s/netpol.yaml" "cloud@$CTRL:lk-netpol.yaml"
     remote "kubectl apply -f ~/lk-netpol.yaml >/dev/null
@@ -48,7 +49,7 @@ case "$CMD" in
       froms=\$(kubectl -n game get networkpolicy item-server-ingress -o jsonpath='{.spec.ingress[0].from[*].podSelector.matchLabels.app}')
       echo \"허용 대상: \$froms\"
       case \" \$froms \" in *' dispatcher '*) ;; *) echo '실패: 정책에 dispatcher 가 없음' >&2; exit 1 ;; esac"
-    stamp "통신 복구 확인 (NetworkPolicy 에 dispatcher 포함)" ;;
+    stamp "dispatcher 를 포함한 NetworkPolicy 적용 확인 (실제 복구 여부는 대기 건 지급으로 확인할 것)" ;;
   resend)
     ID="${2:?주문번호 필요 (화면의 shop_… 값)}"
     [[ "$ID" =~ ^shop_[0-9a-f]{20}$ ]] || { echo "중단: 주문번호 형식은 shop_ + 16진수 20자"; exit 1; }

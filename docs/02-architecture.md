@@ -1,4 +1,4 @@
-# 02. 인프라 설계 (v0.2.6)
+# 02. 인프라 설계 (v0.2.7)
 
 > 상태 표시: **[작성]** 문서·코드만 있음 · **[실행]** 실제로 돌려 동작 확인 · **[검증]** 장애를 주입해 대응까지 확인.
 > 로컬 검증과 클라우드 검증은 따로 표시한다. 구성도와 실제 Terraform·매니페스트가 다르면 이 문서를 먼저 고친다.
@@ -13,6 +13,7 @@
 | v0.2.4 | 12/4 lb(Nginx)·호스트 방화벽(ufw) 적용과 9장 확인 상태 |
 | v0.2.5 | 12/4 DB TLS 클라우드 적용(서버 인증서·복제 verify-full·앱 verify-full·hostssl) |
 | v0.2.6 | 12/4 인프라 코드 정적 분석 CI(iac-check)와 잘못 통과 방지 시험 |
+| v0.2.7 | 12/7 시연 상점(여행 상점), 앱 지표·Prometheus·Grafana, item-server NetworkPolicy 클라우드 적용 |
 | v0.2.3 | 12/4 클라우드 앱 배포 준비: 이미지(GHCR, digest 고정), 비밀 값은 Secret 파일로 전달(DB_PASSWORD_FILE), Pod 안 DB 점검 결과 (12장) |
 
 ## 1. 환경 제약 (Solid Cloud)
@@ -83,7 +84,9 @@ flowchart LR
 | 모의 결제사 | k6 VM / 스크립트 | 서명된 웹훅 발송. **2xx를 받을 때까지 자기 발송 기록을 보관하고 재시도** | [실행·로컬] |
 | 대조 스크립트 | 스크립트 / K8s Job | 결제사 발송 기록 ↔ events ↔ grants를 결제 ID별 사용자·상품·수량으로 대조. 정상 흐름 시험은 모든 단계 건수가 목표와 같아야 통과(--expect-count). 클라우드에서는 읽기 전용 감사 계정 lk_audit 로 Job 실행 | [실행·로컬], [실행·클라우드] (12/4) |
 | lb | VM (Nginx) | 경로 분리, 워커 3대 NodePort 로 라운드로빈, 연결 실패 2회면 10초 제외(수동 헬스체크), 연결 단계 실패는 다음 노드로 (`config/lb/`) | [검증·클라우드] 경로·분산 10/10/10, lb 경유 정상 흐름 100건 (12/4). [검증·로컬] 워커 1대 중단 우회 |
-| 모니터링, k6 VM | VM / K8s | v0.1과 동일 | 미작성 (k6 VM 은 모의 결제사 발송에 사용 중) |
+| 모니터링 | K8s (monitoring) | Prometheus 1 + Grafana 1, 저장소 없음(emptyDir) | [검증·클라우드] 12/7 앱 Pod 9개 + 자신 수집 정상, Grafana 는 lb `/grafana/` 로그인 접속 (`evidence/12-07_시연상점_모니터링_배포.txt`) |
+| 시연 상점 | K8s (shop) | 1개 (주문 대기는 메모리) | [검증·클라우드] 12/7 lb https `/shop/` → 구매 → 접수 → 지급 → 인벤토리 조회 1건 |
+| k6 VM | VM | v0.1과 동일 | 모의 결제사 발송·정상 흐름 시험에 사용 중 |
 
 ## 4. 요청 처리 흐름
 
@@ -250,7 +253,7 @@ lb가 죽으면 **신규 접수는 중단된다.** 유실 여부는 결제사의
 |---|---|
 | 외부 → lb | [검증·클라우드] 80·443 만 허용, 그 밖은 기본 차단. 서비스는 443(TLS 1.2·1.3, 시험용 CA 인증서)에서만, TLS 1.1 거부·CA 없는 클라이언트 검증 실패 확인. 80 은 상태 확인만(평문 웹훅 403, 상태 조회 308). lb → NodePort 구간은 평문 |
 | 외부 → NodePort 직접 | **미적용 (남는 위험).** 워커 노드(CKS) 방화벽은 클러스터 통신을 깨뜨릴 위험이 있어 이번 범위 밖 |
-| item-server 외부 노출 | [실행·클라우드] ClusterIP 만 (NodePort 없음). 다른 Pod → item-server 차단(NetworkPolicy)은 미적용 |
+| item-server 외부 노출 | [실행·클라우드] ClusterIP 만 (NodePort 없음). [검증·클라우드] 12/7 NetworkPolicy `item-server-ingress`: dispatcher·shop·prometheus 만 허용. dispatcher 허용·status-api 차단(시간 초과)을 각 1회 확인, 노드 상태 확인(probe)은 막히지 않음 |
 | 앱 → DB 5432 | [검증·클라우드] ufw: 워커 3대·상대 DB 만. k6·lb·관리 PC → 5432 는 응답 없음. TLS 만 허용(hostssl), 앱은 CA 로 서버 인증서 검증(verify-full), 평문 접속은 서버가 거부 |
 | DB 계정 | [검증·클라우드] 앱 계정 4개 허용·금지 작업, 대조 전용 lk_audit 읽기만 |
 | 관리 SSH | [검증·클라우드] 키 인증만(12/3), ufw 로 관리 출발지만 허용. 단 관리 출발지는 VPN 사용자 공용 주소로 보여 키 인증에 의존 |
@@ -309,6 +312,8 @@ v0.1의 "30,000건을 100건/초로 5분" 계산은 (1) 1분 피크를 10분 내
 - [x] 호스트 방화벽(ufw): **[검증·클라우드]** 적용 전 열려 있던 7개 경로 차단, 허용 5개 유지, 적용 후 selfcheck·정상 흐름 100건 통과 (`tests/cloud/results/1204-121202`). NodePort 직접 접근은 남는 위험
 - [x] lb TLS: **[검증·클라우드]** 443 TLS 1.2·1.3, https 경유 정상 흐름 100건 통과 (`evidence/12-04_lb_TLS_적용.txt`, `tests/cloud/results/1204-122943`). 적용 실패 시 전체 복원은 [검증·로컬]
 - [x] 정적 분석 CI: **[검증·CI]** `.github/workflows/iac.yml`(iac-check) — terraform fmt·validate, tflint(규칙 전체), trivy config(예외 밖 발견은 심각도 무관 실패). 1차 37건(+ 잠금 파일이 macOS 해시만 있어 Linux 에서 validate 실패) → 수정 26·예외 11(`.trivyignore.yaml`, 사유·만료일) → 2차 0건. 결함 5종을 하나씩 넣은 브랜치가 모두 기대한 작업에서 실패(3종은 단계까지 확인) (`evidence/12-04_정적분석_1차.txt`, `evidence/12-04_정적분석_2차_CI검증.txt`). CloudStack 규칙이 없어 Terraform 자원 보안 설정은 자동 검사 범위 밖
+- [x] 시연 상점·지표·모니터링: **[검증·클라우드]** 12/7 여행 상점(lb https `/shop/`)에서 구매 1건이 접수·지급·인벤토리 조회까지 동작, Prometheus 수집 대상 전부 up, Grafana "LootKeeper 운영" 대시보드, 새 이미지·정책 적용 상태에서 정상 흐름 100건 통과 (`evidence/12-07_시연상점_모니터링_배포.txt`, `tests/cloud/results/1207-013001`). 장애 시연(S1)은 아직
+- [x] item-server 접근 제한(NetworkPolicy): **[검증·클라우드]** dispatcher 허용, 같은 네임스페이스의 status-api 차단. 다른 허용 대상(shop·prometheus)은 동작으로 간접 확인
 
 ## 13. 로컬 검증 결과 (12/2)
 

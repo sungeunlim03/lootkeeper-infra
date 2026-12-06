@@ -35,7 +35,8 @@ for w in $WORKERS; do
 done
 RENDERED=$(python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); print(t.replace("__RECEIVER_SERVERS__\n", sys.argv[2]).replace("__STATUS_SERVERS__\n", sys.argv[3]).replace("__SHOP_SERVERS__\n", sys.argv[4]).replace("__GRAFANA_SERVERS__\n", sys.argv[5]), end="")' \
   "$ROOT/config/lb/lootkeeper.conf.template" "$rcv" "$sta" "$shp" "$gfn")
-case "$RENDERED" in *__*_SERVERS__*) echo "중단: 템플릿에 채우지 못한 자리표시자가 남음"; exit 1 ;; esac
+# 주석 줄은 빼고 본다 (템플릿 첫 줄 설명에 자리표시자 이름이 적혀 있음: 12/7 이 검사가 그 주석에 걸려 잘못 중단)
+if printf '%s\n' "$RENDERED" | grep -v '^[[:space:]]*#' | grep -qE '__[A-Z_]+__'; then echo "중단: 템플릿에 채우지 못한 자리표시자가 남음"; exit 1; fi
 
 echo "== 현재 lb 상태"
 "${SSH[@]}" "cat /etc/lootkeeper-role; nginx -v 2>&1; systemctl is-active nginx; ls /etc/nginx/sites-enabled/ 2>/dev/null | sed 's/^/sites-enabled: /'; \

@@ -1,0 +1,67 @@
+# [실행 로그 요약본, IP 가림] 12/7 01:24~01:37 KST  시연 상점·지표·NetworkPolicy·모니터링·lb 경로 클라우드 배포
+# 실행: 사용자 PC (VPN). 이미지 sha256:4c02d8f0b8663a3f11a014b51de58c84f16235ad2b6653c38fcc462fb7d48f3a (커밋 eb42c9c 빌드)
+# 가림 규칙: <DB1_IP> <LB_IP> <WORKER_n_IP> (앞 증빙과 같음), Pod IP 는 <POD_IP>. ssh post-quantum 경고 줄은 뺌
+# 요약본인 이유: 반복되는 출력(앱별 Secret 적용 줄, selfcheck 계정별 상세)은 판정에 쓴 줄만 남김
+
+## 0. 승인 이미지 digest 확정 (k8s/deploy.sh resolve-images: 워커가 실제로 받은 imageID)
+prom/prometheus:v3.15.1@sha256:fa3302279710be2f21a8301ec17a8b4f2301fd829bd113839b3b6b02b6f191a2
+grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+python3 tests/ci/check_images.py . → image 13개 검사, 승인 목록 2개, 통과
+(첫 두 시도는 AI 스크립트 오류로 중단: 이미지 이름 사이 줄바꿈, macOS bash 3.2 의 "$변수한글" 해석. 둘 다 승인 목록을 바꾸지 않고 멈춤)
+
+## 1. prepare · pull-test · selfcheck
+namespace/shop created, namespace/monitoring created
+ConfigMap shop/lk-db-ca, shop/lk-public, monitoring/lk-public 적용
+Secret shop/shop-webhook (키: secrets), monitoring/grafana-admin (키: admin-password) — 값은 출력하지 않음, last-applied 주석 없음
+pull-test: 워커 3대 중 3대 pull·실행 성공 (받은 이미지 = 위 digest)
+selfcheck RUN_ID=162556 (verify-full,hostssl): 계정 4개 모두 기대와 같음 (TLSv1.3, 인증서 검증, 평문 거부, 허용·금지 작업)
+
+## 2. apps (지표 추가 이미지로 교체)
+deployment receiver·dispatcher·status-api·item-server successfully rolled out
+
+## 3. shop + NetworkPolicy (item-server 접근 제한)
+networkpolicy.networking.k8s.io/item-server-ingress created / deployment.apps/shop created / service/shop created
+deployment "shop" successfully rolled out
+적용 15초 뒤 item-server 2개 모두 1/1 Running (노드의 상태 확인이 정책에 막히지 않음)
+※ 이어서 사용자가 비상용 복구 명령(정책 삭제)을 실행함 (AI 안내가 조건부임을 분명히 하지 못함) → 정책을 다시 적용:
+networkpolicy.networking.k8s.io/item-server-ingress created, 15초 뒤 item-server 2개 1/1 Running
+
+허용·차단 시험 (정책 적용 상태)
+$ dispatcher Pod → http://item-server.game.svc.cluster.local:8080/healthz      → b'{"ok":true}'
+$ status-api Pod(같은 lootkeeper 네임스페이스, 허용 목록 밖) → 같은 주소     → urllib.error.URLError: <urlopen error timed out> (5초)
+
+## 4. 정상 흐름 (새 이미지 + 정책)
+VIA=lb bash tests/cloud/e2e_roundtrip.sh 100 → tests/cloud/results/1207-013001: 판정 통과
+  접수 100/100 (p95 113.2 ms), 2초 안에 처리, 대조 100/100/100/100/100, 불일치 0 (delivered 700→800)
+
+## 5. monitoring
+serviceaccount/prometheus, configmap/prometheus-config, deployment/prometheus, service/prometheus,
+role·rolebinding prometheus-pod-reader ×3 (lootkeeper·game·shop, Pod 읽기만), configmap/grafana-provisioning, deployment/grafana, service/grafana created
+deployment prometheus·grafana successfully rolled out
+Prometheus 가 읽고 있는 대상 (app 별 정상/전체):
+  dispatcher 2/2 up · item-server 2/2 up · prometheus 1/1 up · receiver 2/2 up · shop 1/1 up · status-api 2/2 up
+  (item-server 2/2 = NetworkPolicy 가 Prometheus 는 허용)
+
+## 6. lb 경로 추가 (config/lb/setup-lb.sh, plan 확인 후 --apply)
+  보관: /var/backups/lootkeeper-lb/20261206-163445-xtGw / nginx -t 통과 / reload 완료
+  [OK] 기존 15개 항목 (https /lb-health·/status/summary 200, 서명 없는 웹훅 401, GET /webhooks 403, 그 밖 404,
+       http 평문 웹훅 403·상태 308, TLSv1.3, CA 없이 접속 실패, TLS 1.1 서버 거부, ssl_protocols TLSv1.2 TLSv1.3)
+  [OK] https GET /shop/ 200, /shop/api/catalog 200, /grafana/api/health 200
+  [OK] https POST /admin/resend/x 404, GET /metrics 404 (Pod 의 운영자 기능·지표는 lb 로 닿지 않음)
+  [OK] 상태 조회 30회 워커 3대 분산 10/10/10
+  판정: 통과
+  (첫 plan 은 AI 가 넣은 자리표시자 검사가 템플릿 주석에 걸려 잘못 중단 → 주석 줄 제외로 수정, lb 변경 없음)
+
+## 7. 브라우저 확인 (사용자 PC, 시험용 CA 경고는 넘김)
+https://<LB_IP>/shop/ : 회복 물약 1개 구매 → 현재 주문 "지급 완료", 가방 최신 조회 현재 보유 1개, 접수부터 지급까지 0.2초
+  캡처 evidence/12-07_여행상점_lb경유_구매.png
+https://<LB_IP>/grafana/ : 로그인(admin, 비밀번호는 secrets/grafana.env) → "LootKeeper 운영" 대시보드
+  지급 대기 0 · 최근 5분 지급 1 · 웹훅 오류율 0% · 지급 지연 p95 243 ms · 수집 대상 9/9 (lootkeeper-pods 작업 기준)
+  웹훅 그래프의 앞 봉우리 = lb 적용 판정의 서명 없는 POST(401, invalid_signature), 뒤 봉우리 = 구매 1건(accepted)
+  캡처 evidence/12-07_Grafana_운영대시보드.png
+  (Prometheus 는 01:32 에 시작해 그 전의 정상 흐름 100건은 그래프에 없음. 저장소 없음 → Pod 재시작 시 지표 사라짐)
+
+## 이 기록으로 말할 수 있는 범위
+- 시연 상점이 lb https 를 거쳐 구매 → LootKeeper 접수 → 지급 → 인벤토리 조회까지 클라우드에서 동작 (1건)
+- item-server 접근 제한: dispatcher 허용, 같은 네임스페이스의 다른 Pod(status-api) 차단을 각각 1회 확인. 다른 네임스페이스·shop·Prometheus 허용은 동작(지표 수집 up, 상점 인벤토리 조회)으로 간접 확인
+- 지표: 앱 Pod 9개 + Prometheus 수집 정상. 대시보드 값은 이 시점의 소량 트래픽 기준이며 성능 수치가 아님
