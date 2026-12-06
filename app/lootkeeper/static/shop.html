@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>여행 상점</title>
+<link rel="icon" href="data:,">
+<!-- 시연용 상점 (LootKeeper). 아이콘은 이 파일 안의 16×16 픽셀 SVG (직접 그린 것, 외부 리소스 없음) -->
+<style>
+  :root {
+    --bg: #f4efe6; --paper: #fbf8f2; --ink: #2b2925; --sub: #7a7266; --line: #d9d0c1; --slot: #efe8dc;
+    --accent: #4f7a4a; --accent-ink: #f6f3ea; --wait: #a86a12; --wait-bg: #fbf0d9; --bad: #a4442f; --bad-bg: #f7e2dc;
+    --ok-bg: #e6efe2;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+           max-width: 1180px; margin: 0 auto; padding: 18px 24px 8px; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -0.4px; }
+  .tag { color: var(--sub); font-size: 13px; margin-top: 2px; }
+  .tag .by { margin-left: 8px; font-size: 12px; color: #9b9284; }
+  .who { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--sub); }
+  input { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 6px 9px; width: 140px; }
+  #conn { font-size: 12px; padding: 4px 9px; border-radius: 3px; background: var(--ok-bg); color: var(--accent); white-space: nowrap; }
+  #conn.lost { background: var(--bad-bg); color: var(--bad); }
+  main { max-width: 1180px; margin: 0 auto; padding: 6px 24px 24px; display: grid; grid-template-columns: 2fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .col { display: grid; gap: 16px; }
+  .panel { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; }
+  .panel h2 { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--sub); display: flex; gap: 10px; align-items: baseline; }
+  .panel h2 small { font-weight: 400; font-size: 12px; margin-left: auto; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .slot { position: relative; background: var(--slot); border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px;
+          display: flex; flex-direction: column; align-items: center; gap: 1px; cursor: pointer; user-select: none; }
+  .slot svg { width: 40px; height: 40px; image-rendering: pixelated; }
+  .slot .nm { font-size: 13px; }
+  .slot .pr { font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
+  .slot:hover { border-color: #bfb3a0; }
+  #shop .slot { flex-direction: row; gap: 10px; justify-content: flex-start; text-align: left; }
+  #shop .slot > div { display: flex; flex-direction: column; }
+  .slot.sel { border: 2px solid var(--accent); padding: 5px 7px; background: var(--paper); }
+  .buyrow { margin-top: 10px; display: grid; grid-template-columns: 1fr auto auto auto; gap: 12px; align-items: center; }
+  .buyrow .nm { font-weight: 600; }
+  .buyrow .ds { color: var(--sub); font-size: 13px; }
+  .qty { display: flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+  .qty button { width: 30px; border: none; background: var(--slot); font: inherit; cursor: pointer; color: var(--ink); }
+  .qty span { min-width: 34px; text-align: center; padding: 6px 0; font-variant-numeric: tabular-nums; }
+  .total { min-width: 80px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .btn { background: var(--accent); color: var(--accent-ink); border: none; border-radius: 4px; padding: 9px 18px; font: inherit; font-weight: 600; cursor: pointer; }
+  .btn:disabled { opacity: .55; cursor: default; }
+
+  /* 현재 주문: 이번 시연의 중심 */
+  #focus { min-height: 158px; }
+  #focus.wait { border-color: #e2c48e; background: #fdf7ea; }
+  #focus.ok { border-color: #b9d0b1; background: #f4f8f1; }
+  #focus.bad { border-color: #e0b5aa; background: #fcf1ee; }
+  .fhead { display: flex; gap: 14px; align-items: center; }
+  .fhead svg { width: 56px; height: 56px; image-rendering: pixelated; background: var(--slot); border: 1px solid var(--line); border-radius: 3px; padding: 4px; }
+  .ftitle { font-size: 23px; font-weight: 700; letter-spacing: -0.4px; }
+  .fstate { font-size: 22px; font-weight: 700; margin-top: 2px; }
+  .wait .fstate { color: var(--wait); } .ok .fstate { color: var(--accent); } .bad .fstate { color: var(--bad); }
+  .fmsg { margin-top: 8px; font-size: 15px; }
+  .steps { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; font-size: 14px; }
+  .steps .st { padding: 3px 10px; border-radius: 3px; background: var(--slot); color: var(--sub); }
+  .steps .st.done { background: var(--ok-bg); color: var(--accent); font-weight: 600; }
+  .steps .st.now { background: var(--wait-bg); color: var(--wait); font-weight: 700; }
+  .steps .ar { color: #b7ad9c; }
+  .fmeta { margin-top: 10px; font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
+  .fmeta .id { font-family: ui-monospace, Menlo, monospace; }
+  .fempty { color: var(--sub); font-size: 15px; padding: 28px 4px; text-align: center; }
+
+  .bag .slot { cursor: default; gap: 1px; padding: 8px 6px; }
+  .bag .slot svg { width: 40px; height: 40px; }
+  .bag .nm { font-size: 13px; text-align: center; }
+  .bag .cnt { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .bag .slot.empty svg { opacity: .22; }
+  .bag .slot.empty .cnt { color: #5f584e; font-weight: 600; }
+  .bag .slot.pending { border: 1px dashed var(--wait); }
+  .bag .pend { font-size: 12px; color: var(--wait); font-weight: 600; min-height: 17px; }
+  .bag .slot.flash { animation: flash 1.8s ease-out; }
+  @keyframes flash { 0% { background: #d5e8cd; border-color: var(--accent); } 100% { background: var(--slot); } }
+  .bagnote { margin-top: 10px; font-size: 13px; min-height: 18px; }
+  .bagnote.bad { color: var(--bad); }
+  .bagnote .sub { display: block; color: var(--sub); font-size: 12px; }
+
+  .orders { grid-column: 1 / -1; }
+  .count { font-size: 12px; padding: 2px 8px; border-radius: 3px; background: var(--wait-bg); color: var(--wait); font-weight: 700; }
+  .summary { font-size: 13px; padding: 6px 10px; border-radius: 4px; background: var(--ok-bg); color: var(--accent); font-weight: 600; margin-bottom: 6px; }
+  .row { display: grid; grid-template-columns: 26px 1fr auto auto; gap: 12px; align-items: center; padding: 7px 6px; border-top: 1px solid var(--line); cursor: pointer; }
+  .row:first-of-type { border-top: none; }
+  .row.cur { background: #f3ede2; }
+  .row svg { width: 22px; height: 22px; image-rendering: pixelated; }
+  .row .when { color: var(--sub); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .chip { font-size: 12px; padding: 2px 8px; border-radius: 3px; font-weight: 600; white-space: nowrap; }
+  .c-delivered { background: var(--ok-bg); color: var(--accent); }
+  .c-waiting, .c-processing, .c-relaying { background: var(--wait-bg); color: var(--wait); }
+  .c-failed, .c-unknown { background: var(--bad-bg); color: var(--bad); }
+  .none { color: var(--sub); font-size: 13px; padding: 6px; }
+  footer { max-width: 1180px; margin: 0 auto; padding: 0 24px 24px; color: var(--sub); font-size: 12px; }
+  #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 22px; background: var(--ink); color: var(--paper);
+           padding: 9px 14px; border-radius: 4px; font-size: 14px; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>여행 상점</h1>
+    <div class="tag">구매한 아이템과 지급 상태를 여기서 확인하세요. <span class="by">지급 처리 · LootKeeper</span></div>
+  </div>
+  <div class="who">
+    <label for="user">사용자 ID</label><input id="user" maxlength="32" autocomplete="off">
+    <span id="conn">상점 연결됨</span>
+  </div>
+</header>
+
+<main>
+  <div class="col">
+    <section class="panel">
+      <h2>상점</h2>
+      <div class="grid" id="shop"></div>
+      <div class="buyrow" id="buyrow"></div>
+    </section>
+    <section class="panel" id="focus"><div class="fempty">구매하면 여기에서 지급 상태를 크게 보여 드려요.</div></section>
+  </div>
+
+  <section class="panel bag">
+    <h2>내 가방 <small id="bagtime"></small></h2>
+    <div class="grid" id="bag"></div>
+    <div class="bagnote" id="bagnote"></div>
+  </section>
+
+  <section class="panel orders">
+    <h2>최근 구매 <span id="pendcount"></span><small>항목을 누르면 위에 크게 표시</small></h2>
+    <div id="summary"></div>
+    <div id="orders"><div class="none">아직 구매 내역이 없습니다.</div></div>
+  </section>
+</main>
+
+<footer>시연용 상점 · 실제 결제는 진행되지 않습니다.</footer>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const ICONS = {
+"gem_box": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" shape-rendering=\"crispEdges\"><rect x=\"3\" y=\"2\" width=\"10\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"3\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"3\" width=\"9\" height=\"1\" fill=\"#b07a3c\"/><rect x=\"12\" y=\"3\" width=\"1\" height=\"1\" fill=\"#7e5426\"/><rect x=\"13\" y=\"3\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"4\" width=\"1\" height=\"1\" fill=\"#b07a3c\"/><rect x=\"4\" y=\"4\" width=\"8\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"12\" y=\"4\" width=\"1\" height=\"1\" fill=\"#7e5426\"/><rect x=\"13\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"5\" width=\"2\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"5\" width=\"1\" height=\"1\" fill=\"#69c3d6\"/><rect x=\"5\" y=\"5\" width=\"1\" height=\"1\" fill=\"#d9f3f8\"/><rect x=\"6\" y=\"5\" width=\"1\" height=\"1\" fill=\"#69c3d6\"/><rect x=\"7\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"8\" y=\"5\" width=\"1\" height=\"1\" fill=\"#69c3d6\"/><rect x=\"9\" y=\"5\" width=\"1\" height=\"1\" fill=\"#d9f3f8\"/><rect x=\"10\" y=\"5\" width=\"1\" height=\"1\" fill=\"#69c3d6\"/><rect x=\"11\" y=\"5\" width=\"3\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"6\" width=\"2\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"6\" width=\"1\" height=\"1\" fill=\"#69c3d6\"/><rect x=\"5\" y=\"6\" width=\"2\" height=\"1\" fill=\"#3d93a8\"/><rect x=\"7\" y=\"6\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"8\" y=\"6\" width=\"1\" height=\"1\" fill=\"#69c3d6\"/><rect x=\"9\" y=\"6\" width=\"2\" height=\"1\" fill=\"#3d93a8\"/><rect x=\"11\" y=\"6\" width=\"3\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"7\" width=\"12\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"8\" width=\"4\" height=\"1\" fill=\"#b07a3c\"/><rect x=\"7\" y=\"8\" width=\"2\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"9\" y=\"8\" width=\"3\" height=\"1\" fill=\"#b07a3c\"/><rect x=\"12\" y=\"8\" width=\"1\" height=\"1\" fill=\"#7e5426\"/><rect x=\"13\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"9\" width=\"4\" height=\"1\" fill=\"#b07a3c\"/><rect x=\"7\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"8\" y=\"9\" width=\"1\" height=\"1\" fill=\"#e6b84a\"/><rect x=\"9\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"10\" y=\"9\" width=\"2\" height=\"1\" fill=\"#b07a3c\"/><rect x=\"12\" y=\"9\" width=\"1\" height=\"1\" fill=\"#7e5426\"/><rect x=\"13\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"10\" width=\"4\" height=\"1\" fill=\"#b07a3c\"/><rect x=\"7\" y=\"10\" width=\"2\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"9\" y=\"10\" width=\"3\" height=\"1\" fill=\"#b07a3c\"/><rect x=\"12\" y=\"10\" width=\"1\" height=\"1\" fill=\"#7e5426\"/><rect x=\"13\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"11\" width=\"9\" height=\"1\" fill=\"#b07a3c\"/><rect x=\"12\" y=\"11\" width=\"1\" height=\"1\" fill=\"#7e5426\"/><rect x=\"13\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"12\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"12\" width=\"10\" height=\"1\" fill=\"#7e5426\"/><rect x=\"13\" y=\"12\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"13\" width=\"10\" height=\"1\" fill=\"#3b2f2a\"/></svg>",
+"potion_hp": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" shape-rendering=\"crispEdges\"><rect x=\"6\" y=\"1\" width=\"4\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"2\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"7\" y=\"2\" width=\"1\" height=\"1\" fill=\"#c79a62\"/><rect x=\"8\" y=\"2\" width=\"1\" height=\"1\" fill=\"#9c7442\"/><rect x=\"9\" y=\"2\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"3\" width=\"4\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"7\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"8\" y=\"4\" width=\"1\" height=\"1\" fill=\"#e4edf0\"/><rect x=\"9\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"7\" y=\"5\" width=\"2\" height=\"1\" fill=\"#e4edf0\"/><rect x=\"9\" y=\"5\" width=\"1\" height=\"1\" fill=\"#b9c9cf\"/><rect x=\"10\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"6\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"6\" width=\"3\" height=\"1\" fill=\"#e4edf0\"/><rect x=\"9\" y=\"6\" width=\"2\" height=\"1\" fill=\"#b9c9cf\"/><rect x=\"11\" y=\"6\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"7\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"7\" width=\"6\" height=\"1\" fill=\"#e4edf0\"/><rect x=\"11\" y=\"7\" width=\"1\" height=\"1\" fill=\"#b9c9cf\"/><rect x=\"12\" y=\"7\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"8\" width=\"8\" height=\"1\" fill=\"#cf4a3f\"/><rect x=\"12\" y=\"8\" width=\"1\" height=\"1\" fill=\"#9b2f29\"/><rect x=\"13\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"9\" width=\"1\" height=\"1\" fill=\"#cf4a3f\"/><rect x=\"5\" y=\"9\" width=\"1\" height=\"1\" fill=\"#f3a99f\"/><rect x=\"6\" y=\"9\" width=\"6\" height=\"1\" fill=\"#cf4a3f\"/><rect x=\"12\" y=\"9\" width=\"1\" height=\"1\" fill=\"#9b2f29\"/><rect x=\"13\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"10\" width=\"1\" height=\"1\" fill=\"#cf4a3f\"/><rect x=\"5\" y=\"10\" width=\"1\" height=\"1\" fill=\"#f3a99f\"/><rect x=\"6\" y=\"10\" width=\"5\" height=\"1\" fill=\"#cf4a3f\"/><rect x=\"11\" y=\"10\" width=\"2\" height=\"1\" fill=\"#9b2f29\"/><rect x=\"13\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"11\" width=\"7\" height=\"1\" fill=\"#cf4a3f\"/><rect x=\"11\" y=\"11\" width=\"2\" height=\"1\" fill=\"#9b2f29\"/><rect x=\"13\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"12\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"12\" width=\"5\" height=\"1\" fill=\"#cf4a3f\"/><rect x=\"10\" y=\"12\" width=\"2\" height=\"1\" fill=\"#9b2f29\"/><rect x=\"12\" y=\"12\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"13\" width=\"7\" height=\"1\" fill=\"#3b2f2a\"/></svg>",
+"apple_juice": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" shape-rendering=\"crispEdges\"><rect x=\"9\" y=\"1\" width=\"2\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"8\" y=\"2\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"9\" y=\"2\" width=\"1\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"10\" y=\"2\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"3\" width=\"9\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"4\" width=\"7\" height=\"1\" fill=\"#e4edf0\"/><rect x=\"12\" y=\"4\" width=\"1\" height=\"1\" fill=\"#b9c9cf\"/><rect x=\"13\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"5\" width=\"7\" height=\"1\" fill=\"#e4edf0\"/><rect x=\"12\" y=\"5\" width=\"1\" height=\"1\" fill=\"#b9c9cf\"/><rect x=\"13\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"6\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"6\" width=\"7\" height=\"1\" fill=\"#e8a33c\"/><rect x=\"12\" y=\"6\" width=\"1\" height=\"1\" fill=\"#c47d1c\"/><rect x=\"13\" y=\"6\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"7\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"7\" width=\"1\" height=\"1\" fill=\"#e8a33c\"/><rect x=\"6\" y=\"7\" width=\"1\" height=\"1\" fill=\"#f3a99f\"/><rect x=\"7\" y=\"7\" width=\"5\" height=\"1\" fill=\"#e8a33c\"/><rect x=\"12\" y=\"7\" width=\"1\" height=\"1\" fill=\"#c47d1c\"/><rect x=\"13\" y=\"7\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"8\" width=\"1\" height=\"1\" fill=\"#e8a33c\"/><rect x=\"6\" y=\"8\" width=\"1\" height=\"1\" fill=\"#f3a99f\"/><rect x=\"7\" y=\"8\" width=\"5\" height=\"1\" fill=\"#e8a33c\"/><rect x=\"12\" y=\"8\" width=\"1\" height=\"1\" fill=\"#c47d1c\"/><rect x=\"13\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"9\" width=\"7\" height=\"1\" fill=\"#e8a33c\"/><rect x=\"12\" y=\"9\" width=\"1\" height=\"1\" fill=\"#c47d1c\"/><rect x=\"13\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"10\" width=\"6\" height=\"1\" fill=\"#e8a33c\"/><rect x=\"11\" y=\"10\" width=\"2\" height=\"1\" fill=\"#c47d1c\"/><rect x=\"13\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"11\" width=\"6\" height=\"1\" fill=\"#e8a33c\"/><rect x=\"11\" y=\"11\" width=\"2\" height=\"1\" fill=\"#c47d1c\"/><rect x=\"13\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"12\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"12\" width=\"8\" height=\"1\" fill=\"#c47d1c\"/><rect x=\"13\" y=\"12\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"13\" width=\"8\" height=\"1\" fill=\"#3b2f2a\"/></svg>",
+"travel_map": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" shape-rendering=\"crispEdges\"><rect x=\"1\" y=\"2\" width=\"14\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"3\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"3\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"4\" y=\"3\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"5\" y=\"3\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"3\" width=\"4\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"10\" y=\"3\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"11\" y=\"3\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"12\" y=\"3\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"14\" y=\"3\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"4\" width=\"1\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"3\" y=\"4\" width=\"1\" height=\"1\" fill=\"#b5523f\"/><rect x=\"4\" y=\"4\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"5\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"4\" width=\"1\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"7\" y=\"4\" width=\"2\" height=\"1\" fill=\"#6f8f5a\"/><rect x=\"9\" y=\"4\" width=\"1\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"10\" y=\"4\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"11\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"12\" y=\"4\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"14\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"5\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"4\" y=\"5\" width=\"1\" height=\"1\" fill=\"#b5523f\"/><rect x=\"5\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"5\" width=\"1\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"7\" y=\"5\" width=\"2\" height=\"1\" fill=\"#6f8f5a\"/><rect x=\"9\" y=\"5\" width=\"1\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"10\" y=\"5\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"11\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"12\" y=\"5\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"14\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"6\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"6\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"4\" y=\"6\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"5\" y=\"6\" width=\"1\" height=\"1\" fill=\"#b5523f\"/><rect x=\"6\" y=\"6\" width=\"3\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"9\" y=\"6\" width=\"1\" height=\"1\" fill=\"#b5523f\"/><rect x=\"10\" y=\"6\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"11\" y=\"6\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"12\" y=\"6\" width=\"1\" height=\"1\" fill=\"#6f8f5a\"/><rect x=\"13\" y=\"6\" width=\"1\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"14\" y=\"6\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"7\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"7\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"4\" y=\"7\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"5\" y=\"7\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"7\" width=\"1\" height=\"1\" fill=\"#b5523f\"/><rect x=\"7\" y=\"7\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"9\" y=\"7\" width=\"1\" height=\"1\" fill=\"#b5523f\"/><rect x=\"10\" y=\"7\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"11\" y=\"7\" width=\"1\" height=\"1\" fill=\"#b5523f\"/><rect x=\"12\" y=\"7\" width=\"1\" height=\"1\" fill=\"#6f8f5a\"/><rect x=\"13\" y=\"7\" width=\"1\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"14\" y=\"7\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"8\" width=\"1\" height=\"1\" fill=\"#6f8f5a\"/><rect x=\"3\" y=\"8\" width=\"1\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"4\" y=\"8\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"5\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"8\" width=\"1\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"7\" y=\"8\" width=\"2\" height=\"1\" fill=\"#b5523f\"/><rect x=\"9\" y=\"8\" width=\"1\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"10\" y=\"8\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"11\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"12\" y=\"8\" width=\"1\" height=\"1\" fill=\"#b5523f\"/><rect x=\"13\" y=\"8\" width=\"1\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"14\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"9\" width=\"2\" height=\"1\" fill=\"#6f8f5a\"/><rect x=\"4\" y=\"9\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"5\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"9\" width=\"3\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"9\" y=\"9\" width=\"3\" height=\"1\" fill=\"#b5523f\"/><rect x=\"12\" y=\"9\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"14\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"10\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"4\" y=\"10\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"5\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"10\" width=\"4\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"10\" y=\"10\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"11\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"12\" y=\"10\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"14\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"11\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"4\" y=\"11\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"5\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"11\" width=\"4\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"10\" y=\"11\" width=\"1\" height=\"1\" fill=\"#cdb98c\"/><rect x=\"11\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"12\" y=\"11\" width=\"2\" height=\"1\" fill=\"#e9dcbc\"/><rect x=\"14\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"12\" width=\"14\" height=\"1\" fill=\"#3b2f2a\"/></svg>",
+"old_compass": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" shape-rendering=\"crispEdges\"><rect x=\"6\" y=\"1\" width=\"4\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"2\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"6\" y=\"2\" width=\"1\" height=\"1\" fill=\"#c99a2a\"/><rect x=\"7\" y=\"2\" width=\"2\" height=\"1\" fill=\"#f0c64a\"/><rect x=\"9\" y=\"2\" width=\"1\" height=\"1\" fill=\"#c99a2a\"/><rect x=\"10\" y=\"2\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"3\" width=\"8\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"4\" width=\"8\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"12\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"5\" width=\"4\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"7\" y=\"5\" width=\"1\" height=\"1\" fill=\"#cf4a3f\"/><rect x=\"8\" y=\"5\" width=\"4\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"12\" y=\"5\" width=\"1\" height=\"1\" fill=\"#a8946a\"/><rect x=\"13\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"6\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"6\" width=\"4\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"7\" y=\"6\" width=\"2\" height=\"1\" fill=\"#cf4a3f\"/><rect x=\"9\" y=\"6\" width=\"3\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"12\" y=\"6\" width=\"1\" height=\"1\" fill=\"#a8946a\"/><rect x=\"13\" y=\"6\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"7\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"7\" width=\"4\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"7\" y=\"7\" width=\"2\" height=\"1\" fill=\"#cf4a3f\"/><rect x=\"9\" y=\"7\" width=\"3\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"12\" y=\"7\" width=\"1\" height=\"1\" fill=\"#a8946a\"/><rect x=\"13\" y=\"7\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"8\" width=\"3\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"6\" y=\"8\" width=\"4\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"10\" y=\"8\" width=\"2\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"12\" y=\"8\" width=\"1\" height=\"1\" fill=\"#a8946a\"/><rect x=\"13\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"9\" width=\"4\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"7\" y=\"9\" width=\"2\" height=\"1\" fill=\"#4a7fd0\"/><rect x=\"9\" y=\"9\" width=\"3\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"12\" y=\"9\" width=\"1\" height=\"1\" fill=\"#a8946a\"/><rect x=\"13\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"10\" width=\"4\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"7\" y=\"10\" width=\"2\" height=\"1\" fill=\"#4a7fd0\"/><rect x=\"9\" y=\"10\" width=\"3\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"12\" y=\"10\" width=\"1\" height=\"1\" fill=\"#a8946a\"/><rect x=\"13\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"11\" width=\"4\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"7\" y=\"11\" width=\"1\" height=\"1\" fill=\"#4a7fd0\"/><rect x=\"8\" y=\"11\" width=\"4\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"12\" y=\"11\" width=\"1\" height=\"1\" fill=\"#a8946a\"/><rect x=\"13\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"12\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"12\" width=\"1\" height=\"1\" fill=\"#a8946a\"/><rect x=\"5\" y=\"12\" width=\"6\" height=\"1\" fill=\"#d6c7a4\"/><rect x=\"11\" y=\"12\" width=\"1\" height=\"1\" fill=\"#a8946a\"/><rect x=\"12\" y=\"12\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"13\" width=\"8\" height=\"1\" fill=\"#3b2f2a\"/></svg>",
+"green_cloak": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" shape-rendering=\"crispEdges\"><rect x=\"5\" y=\"1\" width=\"6\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"2\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"2\" width=\"2\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"7\" y=\"2\" width=\"2\" height=\"1\" fill=\"#e6b84a\"/><rect x=\"9\" y=\"2\" width=\"2\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"11\" y=\"2\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"3\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"5\" y=\"3\" width=\"2\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"7\" y=\"3\" width=\"2\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"9\" y=\"3\" width=\"2\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"11\" y=\"3\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"4\" width=\"2\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"6\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"9\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"10\" y=\"4\" width=\"2\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"12\" y=\"4\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"4\" y=\"5\" width=\"1\" height=\"1\" fill=\"#86b574\"/><rect x=\"5\" y=\"5\" width=\"2\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"7\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"9\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"10\" y=\"5\" width=\"2\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"12\" y=\"5\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"6\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"6\" width=\"1\" height=\"1\" fill=\"#86b574\"/><rect x=\"4\" y=\"6\" width=\"3\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"7\" y=\"6\" width=\"2\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"9\" y=\"6\" width=\"4\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"13\" y=\"6\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"7\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"7\" width=\"1\" height=\"1\" fill=\"#86b574\"/><rect x=\"4\" y=\"7\" width=\"9\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"13\" y=\"7\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"3\" y=\"8\" width=\"1\" height=\"1\" fill=\"#86b574\"/><rect x=\"4\" y=\"8\" width=\"8\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"12\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3d6a35\"/><rect x=\"13\" y=\"8\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"9\" width=\"1\" height=\"1\" fill=\"#86b574\"/><rect x=\"3\" y=\"9\" width=\"8\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"11\" y=\"9\" width=\"2\" height=\"1\" fill=\"#3d6a35\"/><rect x=\"13\" y=\"9\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"10\" width=\"1\" height=\"1\" fill=\"#86b574\"/><rect x=\"3\" y=\"10\" width=\"8\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"11\" y=\"10\" width=\"3\" height=\"1\" fill=\"#3d6a35\"/><rect x=\"14\" y=\"10\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"11\" width=\"1\" height=\"1\" fill=\"#86b574\"/><rect x=\"3\" y=\"11\" width=\"7\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"10\" y=\"11\" width=\"4\" height=\"1\" fill=\"#3d6a35\"/><rect x=\"14\" y=\"11\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"12\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"2\" y=\"12\" width=\"8\" height=\"1\" fill=\"#5a8f4e\"/><rect x=\"10\" y=\"12\" width=\"4\" height=\"1\" fill=\"#3d6a35\"/><rect x=\"14\" y=\"12\" width=\"1\" height=\"1\" fill=\"#3b2f2a\"/><rect x=\"1\" y=\"13\" width=\"14\" height=\"1\" fill=\"#3b2f2a\"/></svg>",
+"_unknown": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" shape-rendering=\"crispEdges\"><rect x=\"3\" y=\"3\" width=\"10\" height=\"10\" fill=\"#d9d0c1\"/></svg>"
+};
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장할 수 없으면 이 화면에서만 유지 */ } },
+};
+const USER_RE = /^[A-Za-z0-9_-]{3,32}$/;
+let catalog = [], byId = {}, maxQty = 10, selected = null, qty = 1;
+// 주문별 지급 여부는 LootKeeper 의 지급 상태로만 판단한다. 가방은 "지급 완료를 본 뒤 새로 조회한 현재 보유 수량"만 보여 준다
+// (같은 상품 주문이 여러 건이면 수량 변화로 주문을 구별할 수 없으므로, 주문별 증가분은 표시하지 않는다. 주문별 정확성은 대조 Job 으로 확인)
+let orders = store.get("lk_orders2", []);   // [{order_id, user_id, item_id, qty, created}]
+let state = {};                              // order_id → 마지막 조회 결과 (+ seenDelivered: 지급 완료를 처음 본 시각)
+let waited = new Set();                      // 재시도를 거친(= 실제로 기다린) 주문
+let inv = null, invPrev = {}, bagAt = 0, focusId = null, lastOk = null, summaryText = "";
+
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else if (k === "on") n.addEventListener("click", v); else n.setAttribute(k, v);
+  }
+  for (const c of kids) if (c !== null && c !== undefined) n.append(c);
+  return n;
+}
+function icon(id) {
+  const t = document.createElement("template");
+  t.innerHTML = ICONS[id] || ICONS._unknown;   // 이 파일에 고정된 SVG 문자열만 넣는다 (서버·사용자 값은 넣지 않음)
+  return t.content.firstChild;
+}
+const won = (n) => n.toLocaleString("ko-KR") + "원";
+const p2 = (n) => String(n).padStart(2, "0");
+const hms = (t) => { if (!t) return "--:--:--"; const d = new Date(t); return p2(d.getHours()) + ":" + p2(d.getMinutes()) + ":" + p2(d.getSeconds()); };
+// 지급까지 걸린 시간: 서버(DB) 시각끼리만 계산한다 (브라우저 시계와 섞지 않음)
+const tookSec = (st) => (st.received_at && st.delivered_at) ? (new Date(st.delivered_at) - new Date(st.received_at)) / 1000 : null;
+function toast(m) { const t = $("toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 3000); }
+const user = () => $("user").value.trim();
+const mine = () => orders.filter((o) => o.user_id === user());
+
+async function api(path, opts) {
+  const r = await fetch(path, Object.assign({ headers: { "content-type": "application/json" } }, opts || {}));
+  let body = null;
+  try { body = await r.json(); } catch (e) { body = null; }
+  return { ok: r.ok, status: r.status, body };
+}
+function conn(ok) {
+  if (ok) { lastOk = Date.now(); $("conn").textContent = "상점 연결됨"; $("conn").className = ""; }
+  else { $("conn").textContent = "상점 연결 끊김 · 마지막 확인 " + (lastOk ? hms(lastOk) : "없음"); $("conn").className = "lost"; }
+}
+
+/* ---------- 상점 ---------- */
+function renderShop() {
+  const g = $("shop"); g.replaceChildren();
+  for (const it of catalog) {
+    g.append(el("div", { class: "slot" + (it.item_id === selected ? " sel" : ""), on: () => { selected = it.item_id; qty = 1; renderShop(); } },
+      icon(it.item_id), el("div", {}, el("span", { class: "nm", text: it.name }), el("span", { class: "pr", text: won(it.price) }))));
+  }
+  const it = byId[selected];
+  const d = $("buyrow"); d.replaceChildren();
+  if (!it) return;
+  const q = el("span", { text: String(qty) });
+  const total = el("div", { class: "total", text: won(it.price * qty) });
+  const step = (n) => () => { qty = Math.min(maxQty, Math.max(1, qty + n)); q.textContent = String(qty); total.textContent = won(it.price * qty); };
+  const btn = el("button", { class: "btn", text: "구매" });
+  btn.addEventListener("click", () => buy(it.item_id, qty, btn));
+  d.append(el("div", {}, el("div", { class: "nm", text: it.name }), el("div", { class: "ds", text: it.desc })),
+    el("div", { class: "qty" }, el("button", { text: "−", on: step(-1) }), q, el("button", { text: "+", on: step(1) })), total, btn);
+}
+
+async function loadCatalog() {
+  try {
+    const r = await api("api/catalog");
+    if (!r.ok) throw new Error();
+    conn(true);
+    catalog = r.body.items; maxQty = r.body.max_qty;
+    byId = Object.fromEntries(catalog.map((i) => [i.item_id, i]));
+    selected = selected || catalog[0].item_id;
+    const m = mine(); focusId = focusId || (m[0] && m[0].order_id) || null;
+    renderAll();
+  } catch (e) { conn(false); setTimeout(loadCatalog, 3000); }
+}
+
+async function buy(itemId, n, btn) {
+  const u = user();
+  if (!USER_RE.test(u)) { toast("사용자 ID 는 영문·숫자·_- 3~32자"); return; }
+  btn.disabled = true;
+  try {
+    const r = await api("api/purchase", { method: "POST", body: JSON.stringify({ user_id: u, item_id: itemId, qty: n }) });
+    if (!r.ok) { toast((r.body && r.body.error) || ("구매하지 못했습니다 (" + r.status + ")")); return; }
+    conn(true);
+    orders.unshift({ order_id: r.body.order_id, user_id: u, item_id: itemId, qty: n, created: Date.now() });
+    orders = orders.slice(0, 40); store.set("lk_orders2", orders);
+    state[r.body.order_id] = r.body.relay === "acked" ? { stage: "waiting" } : { stage: "relaying", send_attempts: r.body.send_attempts };
+    focusId = r.body.order_id; summaryText = "";
+    renderAll();
+  } catch (e) { conn(false); toast("연결이 끊겨 구매 요청을 보내지 못했습니다"); }
+  finally { btn.disabled = false; }
+}
+
+/* ---------- 현재 주문 (크게) ---------- */
+// 지급 완료를 본 뒤 가방을 새로 조회했는지 (조회했으면 그때의 현재 보유 수량)
+function bagCheck(o, st) {
+  if (st.stage !== "delivered") return null;
+  if (!inv || !st.seenDelivered || bagAt <= st.seenDelivered) return { pending: true };
+  return { pending: false, now: inv[o.item_id] || 0, at: bagAt };
+}
+
+function renderFocus() {
+  const box = $("focus");
+  const o = mine().find((x) => x.order_id === focusId);
+  if (!o) { box.className = "panel"; box.replaceChildren(el("div", { class: "fempty", text: "구매하면 여기에서 지급 상태를 크게 보여 드려요." })); return; }
+  const st = state[o.order_id] || { stage: "unknown" };
+  const it = byId[o.item_id] || { name: o.item_id };
+  let cls = "wait", head = "", msg = "", cur = 0;
+  const bc = bagCheck(o, st);
+  if (st.stage === "relaying") { head = "결제 완료 · 지급 요청 전달 중"; msg = "자동으로 다시 보내고 있어요. 다시 구매하지 않아도 됩니다."; cur = 0; }
+  else if (st.stage === "waiting" || st.stage === "processing") {
+    head = st.stage === "processing" ? "지급 처리 중" : "지급을 기다리고 있어요";
+    msg = "구매 내역이 접수됐어요. 다시 구매하지 않아도 됩니다."; cur = 1;
+  } else if (st.stage === "delivered") {
+    cls = "ok"; cur = 4;
+    if (!bc || bc.pending) { head = "지급 완료 · 가방 확인 중"; msg = "게임 서버에서 가방을 새로 불러오고 있어요."; cur = 3; }
+    else { head = "지급 완료"; msg = "가방 최신 조회 · 현재 보유 " + bc.now + "개 (" + hms(bc.at) + " 기준)"; }
+  } else if (st.stage === "failed") { cls = "bad"; head = "확인이 필요해요"; msg = "지급을 진행할 수 없어 고객센터에서 처리합니다."; cur = -1; }
+  else { cls = "bad"; head = "지급 상태를 확인할 수 없어요"; msg = st.message || "잠시 후 다시 확인합니다."; cur = -1; }
+
+  const names = ["접수 완료", "지급 대기", "지급 완료", "가방 최신 조회"];
+  const steps = el("div", { class: "steps" });
+  names.forEach((n, i) => {
+    if (i) steps.append(el("span", { class: "ar", text: "→" }));
+    let c = "st";
+    if (cur >= 0) { if (i < cur) c += " done"; else if (i === cur) c += " now"; }
+    steps.append(el("span", { class: c, text: n }));
+  });
+  const took = tookSec(st);
+  const meta = [hms(o.created) + " 구매"];
+  if (st.received_at) meta.push("접수 " + hms(st.received_at));
+  if (st.delivered_at) meta.push("지급 " + hms(st.delivered_at));
+  if (st.attempts) meta.push("지급 시도 " + st.attempts + "회");
+  if (st.stage === "relaying" && st.send_attempts) meta.push("전달 시도 " + st.send_attempts + "회");
+  box.className = "panel " + cls;
+  box.replaceChildren(...[
+    el("div", { class: "fhead" }, icon(o.item_id),
+      el("div", {}, el("div", { class: "ftitle", text: it.name + " × " + o.qty }), el("div", { class: "fstate", text: head }))),
+    el("div", { class: "fmsg", text: msg }),
+    took !== null && st.stage === "delivered" ? el("div", { class: "fmsg", text: "접수부터 지급까지 " + took.toFixed(1) + "초" }) : null,
+    steps,
+    el("div", { class: "fmeta" }, meta.join(" · ") + " · ", el("span", { class: "id", text: "주문 " + o.order_id }))].filter(Boolean));
+}
+
+/* ---------- 최근 구매 (이력) ---------- */
+const CHIP = { relaying: "결제 완료 · 전달 중", waiting: "지급 대기 중", processing: "지급 처리 중", delivered: "지급 완료", failed: "확인 필요", unknown: "상태 확인 불가" };
+const isWaiting = (s) => s === "relaying" || s === "waiting" || s === "processing";
+
+function renderOrders() {
+  const list = mine();
+  const n = list.filter((o) => isWaiting((state[o.order_id] || {}).stage)).length;
+  $("pendcount").replaceChildren(n ? el("span", { class: "count", text: "지급 대기 " + n + "건" }) : "");
+  $("summary").replaceChildren(summaryText ? el("div", { class: "summary", text: summaryText }) : "");
+  const box = $("orders");
+  if (!list.length) { box.replaceChildren(el("div", { class: "none", text: "아직 구매 내역이 없습니다." })); return; }
+  box.replaceChildren();
+  for (const o of list) {
+    const st = state[o.order_id] || { stage: "unknown" };
+    const it = byId[o.item_id] || { name: o.item_id };
+    const took = tookSec(st);
+    const when = hms(o.created) + " 구매" + (st.stage === "delivered" && took !== null ? " · 접수→지급 " + took.toFixed(1) + "초" : "");
+    box.append(el("div", { class: "row" + (o.order_id === focusId ? " cur" : ""), on: () => { focusId = o.order_id; renderAll(); } },
+      icon(o.item_id), el("div", { text: it.name + " × " + o.qty }), el("div", { class: "when", text: when }),
+      el("span", { class: "chip c-" + st.stage, text: CHIP[st.stage] || st.stage })));
+  }
+}
+
+/* ---------- 가방 ---------- */
+function pendingByItem() {
+  const p = {};
+  for (const o of mine()) {
+    const st = state[o.order_id] || {};
+    const bc = bagCheck(o, st);
+    if (isWaiting(st.stage) || (st.stage === "delivered" && bc && bc.pending)) p[o.item_id] = (p[o.item_id] || 0) + o.qty;
+  }
+  return p;
+}
+function renderBag() {
+  const g = $("bag"); g.replaceChildren();
+  const pend = pendingByItem();
+  for (const it of catalog) {
+    const have = inv ? (inv[it.item_id] || 0) : null;
+    const cls = ["slot"];
+    if (!have) cls.push("empty");
+    if (pend[it.item_id]) cls.push("pending");
+    if (inv && invPrev[it.item_id] !== undefined && have > invPrev[it.item_id]) cls.push("flash");
+    g.append(el("div", { class: cls.join(" "), title: it.name },
+      icon(it.item_id), el("div", { class: "nm", text: it.name }),
+      el("div", { class: "cnt", text: have === null ? "보유 ?" : "보유 " + have + "개" }),
+      el("div", { class: "pend", text: pend[it.item_id] ? "+" + pend[it.item_id] + " 지급 대기" : "" })));
+  }
+}
+
+function renderAll() { renderShop(); renderFocus(); renderOrders(); renderBag(); }
+
+/* ---------- 조회 ---------- */
+async function pollOrders() {
+  const todo = mine().filter((o) => (state[o.order_id] || {}).stage !== "delivered");
+  if (!todo.length) return;
+  let ok = false, fail = false, newly = 0;
+  for (const o of todo) {
+    try {
+      const r = await api("api/orders/" + encodeURIComponent(o.order_id));
+      if (r.status === 404) { state[o.order_id] = { stage: "unknown", message: "상점 서버에 이 주문 기록이 없습니다 (서버가 다시 시작됨)." }; ok = true; continue; }
+      if (!r.ok) throw new Error();
+      const st = r.body;
+      if ((st.attempts || 0) >= 2 || (st.send_attempts || 0) >= 2) waited.add(o.order_id);   // 재시도를 거쳤다 = 실제로 기다렸다
+      if (st.stage === "delivered") { st.seenDelivered = Date.now(); newly++; }
+      state[o.order_id] = st; ok = true;
+    } catch (e) { fail = true; }
+  }
+  if (ok) conn(true); else if (fail) conn(false);
+  if (newly) {
+    const w = mine().filter((o) => waited.has(o.order_id));
+    if (w.length && w.every((o) => (state[o.order_id] || {}).stage === "delivered")) {
+      summaryText = "대기 중이던 " + w.length + "건 지급 완료 · " + hms(Date.now());
+      waited = new Set();
+    }
+    pollBag();   // 지급 완료를 보면 가방을 바로 다시 받아 온다
+  }
+  renderFocus(); renderOrders();
+  const key = JSON.stringify(pendingByItem());
+  if (key !== pollOrders.lastPend) { pollOrders.lastPend = key; renderBag(); }
+}
+
+async function pollBag() {
+  const u = user();
+  if (!USER_RE.test(u)) { $("bagnote").textContent = "사용자 ID 를 입력하세요."; return; }
+  try {
+    const r = await api("api/inventory/" + encodeURIComponent(u));
+    conn(true);
+    if (!r.ok) {
+      $("bagnote").className = "bagnote bad";
+      $("bagnote").replaceChildren("가방을 불러오지 못했어요. 마지막 확인 수량을 표시합니다.",
+        el("span", { class: "sub", text: "구매 상태는 계속 확인하고 있어요." }));
+      return;
+    }
+    invPrev = inv || {};
+    inv = Object.fromEntries(r.body.items.map((i) => [i.item_id, i.qty]));
+    bagAt = Date.now();
+    $("bagnote").className = "bagnote"; $("bagnote").replaceChildren();
+    $("bagtime").textContent = "게임 서버 기준 · " + hms(bagAt);
+    renderBag(); renderFocus();
+    invPrev = inv;
+  } catch (e) {
+    conn(false);
+    $("bagnote").className = "bagnote bad";
+    $("bagnote").textContent = "상점과 연결이 끊겼어요. 마지막 확인 수량을 표시합니다.";
+  }
+}
+
+$("user").value = store.get("lk_user", "traveler01");
+$("user").addEventListener("change", () => { store.set("lk_user", user()); inv = null; invPrev = {}; bagAt = 0; const m = mine(); focusId = m[0] ? m[0].order_id : null; summaryText = ""; renderAll(); pollBag(); });
+loadCatalog().then(() => { pollOrders(); pollBag(); });
+setInterval(pollOrders, 2000);
+setInterval(pollBag, 2500);
+</script>
+</body>
+</html>

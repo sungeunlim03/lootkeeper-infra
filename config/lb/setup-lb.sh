@@ -13,6 +13,8 @@
 #   https(CA 로 검증): /lb-health 200, /status/summary 200, 서명 없는 POST /webhooks 401, GET /webhooks 403, 그 밖 404
 #   CA 없이 접속 → 인증서 검증 실패, TLS 1.1 이하 → 거부, 협상된 TLS 버전 표시
 #   http(80): /lb-health 200, 평문 웹훅 403, 상태 조회 308(https 로 안내)
+#   시연 상점 /shop/·/shop/api/catalog 200, Pod 의 /admin·/metrics 는 lb 로 닿지 않음(404), /grafana/api/health 200
+#   → shop·monitoring 을 먼저 배포한 뒤 실행 (k8s/deploy.sh shop, monitoring)
 #   상태 조회 30회가 워커 3대에 모두 분산
 set -euo pipefail
 LB="${1:?LB_IP 필요}"; WORKERS="${2:?워커 IP 목록 필요}"; MODE="${3:-plan}"
@@ -24,13 +26,16 @@ SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR "ubuntu@$LB")
 CONF=/etc/nginx/conf.d/lootkeeper.conf
 NW=$(echo $WORKERS | wc -w | tr -d ' ')
 
-rcv=""; sta=""
+rcv=""; sta=""; shp=""; gfn=""
 for w in $WORKERS; do
   rcv="$rcv    server $w:30080 max_fails=2 fail_timeout=10s;"$'\n'
   sta="$sta    server $w:30081 max_fails=2 fail_timeout=10s;"$'\n'
+  shp="$shp    server $w:30082 max_fails=2 fail_timeout=10s;"$'\n'
+  gfn="$gfn    server $w:30300 max_fails=2 fail_timeout=10s;"$'\n'
 done
-RENDERED=$(python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); print(t.replace("__RECEIVER_SERVERS__\n", sys.argv[2]).replace("__STATUS_SERVERS__\n", sys.argv[3]), end="")' \
-  "$ROOT/config/lb/lootkeeper.conf.template" "$rcv" "$sta")
+RENDERED=$(python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); print(t.replace("__RECEIVER_SERVERS__\n", sys.argv[2]).replace("__STATUS_SERVERS__\n", sys.argv[3]).replace("__SHOP_SERVERS__\n", sys.argv[4]).replace("__GRAFANA_SERVERS__\n", sys.argv[5]), end="")' \
+  "$ROOT/config/lb/lootkeeper.conf.template" "$rcv" "$sta" "$shp" "$gfn")
+case "$RENDERED" in *__*_SERVERS__*) echo "중단: 템플릿에 채우지 못한 자리표시자가 남음"; exit 1 ;; esac
 
 echo "== 현재 lb 상태"
 "${SSH[@]}" "cat /etc/lootkeeper-role; nginx -v 2>&1; systemctl is-active nginx; ls /etc/nginx/sites-enabled/ 2>/dev/null | sed 's/^/sites-enabled: /'; \
@@ -115,6 +120,11 @@ chk "https GET / (그 밖의 경로)"       404 "$(code "${CA[@]}" "$S/")"
 chk "http GET /lb-health"             200 "$(code "http://$LB/lb-health")"
 chk "http POST /webhooks (평문 거부)"  403 "$(code -X POST "http://$LB/webhooks")"
 chk "http GET /status/summary (안내)"  308 "$(code "http://$LB/status/summary")"
+chk "https GET /shop/ (시연 상점)"       200 "$(code "${CA[@]}" "$S/shop/")"
+chk "https GET /shop/api/catalog"       200 "$(code "${CA[@]}" "$S/shop/api/catalog")"
+chk "https POST /admin/resend/x (막힘)"  404 "$(code "${CA[@]}" -X POST "$S/admin/resend/x")"
+chk "https GET /metrics (막힘)"          404 "$(code "${CA[@]}" "$S/metrics")"
+chk "https GET /grafana/api/health"     200 "$(code "${CA[@]}" "$S/grafana/api/health")"
 TLS_PY=$(mktemp)
 cat > "$TLS_PY" <<'PY'
 import socket, ssl, sys

@@ -7,12 +7,16 @@ misconfigurations:
       - "k8s/checks/db-selfcheck.yaml"
       - "k8s/checks/pull-test.yaml"
       - "k8s/checks/reconcile-job.yaml"
+      - "k8s/shop.yaml"
+      - "k8s/monitoring/prometheus.yaml"
+      - "k8s/monitoring/grafana.yaml"
     statement: >-
-      매니페스트의 image 는 자리표시자 IMAGE_REF 이고, 배포 스크립트가 digest 고정 주소
-      (ghcr.io/<owner>/lootkeeper@sha256:<64자리>) 로 바꿔 넣는다. 형식이 다르면 배포 전에 중단한다
+      매니페스트의 image 는 자리표시자다. 앱은 IMAGE_REF 를 배포 스크립트가 digest 고정 주소
+      (ghcr.io/<owner>/lootkeeper@sha256:<64자리>) 로 바꿔 넣고, 형식이 다르면 배포 전에 중단한다
       (k8s/deploy.sh, tests/cloud/e2e_roundtrip.sh, 12/4 자리표시자 입력 사고 때 실제로 중단됨).
-      이 예외가 진짜 :latest 를 가리지 않도록, CI 의 "image 자리표시자 검사" 단계가
-      k8s/ 의 모든 image 값이 IMAGE_REF 인지 따로 확인한다.
+      Prometheus·Grafana 는 IMAGE_PROMETHEUS·IMAGE_GRAFANA 를 k8s/approved-images.txt 의
+      이름:태그@sha256 고정 값으로 바꿔 넣는다. 이 예외가 진짜 태그를 가리지 않도록 CI 의 image 검사
+      (tests/ci/check_images.py) 가 YAML 을 파싱해 모든 image 가 자리표시자인지, 승인 목록이 digest 고정인지 확인한다.
     expired_at: 2027-06-30
   - id: DS-0026
     paths:

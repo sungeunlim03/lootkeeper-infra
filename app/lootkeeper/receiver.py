@@ -9,9 +9,11 @@
 import json
 import logging
 import os
+import time
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from starlette.concurrency import run_in_threadpool
 
 from .common import env, make_pool, payload_hash, read_secret_file, validate_event, verify
@@ -26,6 +28,13 @@ SECRETS = [s.strip() for s in _raw.split(",") if s.strip()]
 pool = make_pool(env("LK_DB_DSN"), max_size=env("DB_POOL_MAX", "10", int), name="receiver")
 
 app = FastAPI(title="lootkeeper-receiver")
+
+# 지표 (Prometheus): 결과별 요청 수와 처리 시간. 오류율 = 503 비율, 지연 p95 는 histogram 으로 계산
+WEBHOOKS = Counter("lk_webhook_requests_total", "웹훅 요청 수 (결과별)", ["result"])
+WEBHOOK_SECONDS = Histogram("lk_webhook_duration_seconds", "웹훅 처리 시간 (응답까지)",
+                            buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5))
+for _r in ("accepted", "duplicate", "invalid_signature", "bad_request", "conflict", "unavailable"):
+    WEBHOOKS.labels(_r)  # 0 인 결과도 처음부터 보이게 (rate 계산이 비지 않게)
 
 
 @app.on_event("shutdown")
@@ -46,6 +55,11 @@ def healthz():
     return {"ok": True}
 
 
+@app.get("/metrics")
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
 @app.get("/readyz")
 def readyz():
     try:
@@ -58,16 +72,24 @@ def readyz():
 
 @app.post("/webhooks")
 async def webhooks(request: Request):
+    t0 = time.perf_counter()
+    resp, result = await _handle(request)
+    WEBHOOKS.labels(result).inc()
+    WEBHOOK_SECONDS.observe(time.perf_counter() - t0)
+    return resp
+
+
+async def _handle(request):
     body = await request.body()
     if not verify(SECRETS, request.headers.get("x-lk-timestamp"), request.headers.get("x-lk-signature"), body):
-        return JSONResponse({"error": "invalid signature"}, status_code=401)
+        return JSONResponse({"error": "invalid signature"}, status_code=401), "invalid_signature"
     try:
         evt = json.loads(body)
     except ValueError:
-        return JSONResponse({"error": "invalid json"}, status_code=400)
+        return JSONResponse({"error": "invalid json"}, status_code=400), "bad_request"
     problem = validate_event(evt)
     if problem:
-        return JSONResponse({"error": problem}, status_code=400)
+        return JSONResponse({"error": problem}, status_code=400), "bad_request"
     evt["payload_hash"] = payload_hash(evt)
     # DB 호출은 블로킹이라 스레드에서 실행 (이벤트 루프를 막지 않게)
     return await run_in_threadpool(_store, evt)
@@ -86,10 +108,10 @@ def _store(evt):
             # 여기까지 오면 커밋이 끝난 상태
     except Exception as exc:  # DB 오류, 연결 끊김, 풀 대기 시간 초과 포함
         log.warning("store failed for %s: %s", evt["event_id"], exc)
-        return JSONResponse({"error": "temporarily unavailable"}, status_code=503)
+        return JSONResponse({"error": "temporarily unavailable"}, status_code=503), "unavailable"
 
     if row is not None:
-        return {"status": "accepted", "event_id": evt["event_id"]}
+        return {"status": "accepted", "event_id": evt["event_id"]}, "accepted"
     if stored and stored[0] == evt["payload_hash"]:
-        return {"status": "duplicate", "event_id": evt["event_id"]}
-    return JSONResponse({"error": "event_id reused with different payload"}, status_code=409)
+        return {"status": "duplicate", "event_id": evt["event_id"]}, "duplicate"
+    return JSONResponse({"error": "event_id reused with different payload"}, status_code=409), "conflict"

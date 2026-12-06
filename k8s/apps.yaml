@@ -4,6 +4,7 @@
 # - DB 접속은 sslmode=verify-full: 시험용 CA(ConfigMap lk-db-ca)로 DB 서버 인증서와 IP 를 검증 (config/db/setup-db-tls.sh certs 단계가 먼저)
 # - Secret 파일 권한 0440 + fsGroup 10001 → 앱 사용자(UID 10001)만 그룹으로 읽는다 (로컬 시험 P6 과 같은 구성)
 # - readinessProbe 는 /healthz: DB 장애 때도 receiver 가 서비스에 남아 503 을 돌려줘야 결제사가 재시도한다 (설계 5-1)
+# - 지표: 각 Pod 의 /metrics (dispatcher 는 9100). prometheus.io/* 표시가 있는 Pod 만 Prometheus 가 읽는다 (k8s/monitoring/)
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,6 +18,7 @@ spec:
   template:
     metadata:
       labels: {app: receiver}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8080", prometheus.io/path: /metrics}
     spec:
       securityContext:
         runAsNonRoot: true
@@ -69,6 +71,7 @@ spec:
   template:
     metadata:
       labels: {app: dispatcher}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9100", prometheus.io/path: /metrics}
     spec:
       securityContext:
         runAsNonRoot: true
@@ -87,6 +90,8 @@ spec:
             - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_dispatcher target_session_attrs=read-write connect_timeout=3 sslmode=verify-full sslrootcert=/var/run/lk/ca/ca.crt"}
             - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
             - {name: ITEM_SERVER_URL, value: "http://item-server.game.svc.cluster.local:8080"}
+            - {name: METRICS_PORT, value: "9100"}
+          ports: [{containerPort: 9100, name: metrics}]
           volumeMounts:
             - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
             - {name: db-ca, mountPath: /var/run/lk/ca, readOnly: true}
@@ -116,6 +121,7 @@ spec:
   template:
     metadata:
       labels: {app: status-api}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8080", prometheus.io/path: /metrics}
     spec:
       securityContext:
         runAsNonRoot: true
@@ -165,6 +171,7 @@ spec:
   template:
     metadata:
       labels: {app: item-server}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8080", prometheus.io/path: /metrics}
     spec:
       securityContext:
         runAsNonRoot: true

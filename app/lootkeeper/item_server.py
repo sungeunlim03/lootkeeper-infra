@@ -2,13 +2,15 @@
 
 중복 확인 기록(grants)과 인벤토리 지급을 한 트랜잭션으로 처리한다 (docs/02-architecture.md 5-3).
 FAULT_INJECTION=1 일 때만 /admin/fault 로 장애를 흉내 낸다 (실험용, 운영 배포에서는 끈다).
+GET /inventory/{user_id}: 게임사 쪽 인벤토리 조회 (시연 상점 화면이 실제 지급 결과를 읽는 경로).
 """
 import logging
 import threading
 import time
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, generate_latest
 
 from .common import env, make_pool, payload_hash, validate_event
 
@@ -18,6 +20,10 @@ pool = make_pool(env("GAME_DB_DSN"), max_size=env("DB_POOL_MAX", "10", int), nam
 FAULTS_ENABLED = env("FAULT_INJECTION", "0") == "1"
 
 app = FastAPI(title="lootkeeper-item-server")
+
+GRANTS = Counter("lk_grants_total", "지급 요청 처리 결과 (게임사 쪽)", ["result"])
+for _r in ("granted", "already_granted", "conflict"):
+    GRANTS.labels(_r)
 
 
 @app.on_event("shutdown")
@@ -46,11 +52,32 @@ def _take_fault():
 def _count(key):
     with _lock:
         _stats[key] += 1
+    if key in ("granted", "already_granted", "conflict"):
+        GRANTS.labels(key).inc()
 
 
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
+
+
+@app.get("/metrics")
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+@app.get("/inventory/{user_id}")
+def inventory(user_id: str):
+    if not user_id or len(user_id) > 128:
+        return JSONResponse({"error": "user_id 형식이 잘못됐습니다"}, status_code=400)
+    try:
+        with pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT item_id, qty FROM inventory WHERE user_id = %s AND qty > 0 ORDER BY item_id", (user_id,)
+            ).fetchall()
+    except Exception:
+        return JSONResponse({"error": "temporarily unavailable"}, status_code=503)
+    return {"user_id": user_id, "items": [{"item_id": i, "qty": q} for i, q in rows]}
 
 
 @app.post("/grants")

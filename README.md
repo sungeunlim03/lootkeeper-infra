@@ -27,10 +27,20 @@
 | 워크플로 | 언제 | 하는 일 |
 |---|---|---|
 | `image` | main 의 `app/` 변경 | 앱 이미지 빌드(linux/amd64) → GHCR, 배포용 digest 를 실행 요약에 남김 |
-| `iac-check` | `terraform/`·`k8s/`·`app/Dockerfile` 변경 (모든 브랜치) | terraform fmt·validate, tflint, trivy config. 예외(`.trivyignore.yaml`) 밖 발견이 하나라도 있으면 실패 |
+| `iac-check` | `terraform/`·`k8s/`·`app/Dockerfile` 변경 (모든 브랜치) | terraform fmt·validate, tflint, trivy config, image 검사(`tests/ci/check_images.py`). 예외(`.trivyignore.yaml`) 밖 발견이 하나라도 있으면 실패 |
 
 - 외부 action 은 커밋 SHA, tflint·trivy 는 버전과 SHA-256 으로 고정한다. 토큰 권한은 읽기만, 비밀 값은 쓰지 않는다
-- 검사가 실제로 실패시키는지는 `bash tests/ci/ci-mutation.sh` 로 확인한다 (결함 1개씩 넣은 브랜치 5개, 끝나면 `--cleanup`)
+- 검사가 실제로 실패시키는지는 `bash tests/ci/ci-mutation.sh` 로 확인한다 (결함 1개씩 넣은 브랜치 6개, 끝나면 `--cleanup`)
+
+## 시연 화면
+
+| 화면 | 주소 | 보는 사람 |
+|---|---|---|
+| 여행 상점 (시연용 게임 상점 + 지급 추적) | `https://<LB>/shop/` | 게임 이용자: 아이템 구매 → 접수 → 지급 대기 → 지급 완료, 내 인벤토리 |
+| 운영 대시보드 (Grafana) | `https://<LB>/grafana/` (admin, 비밀번호는 `secrets/grafana.env`) | 운영자: 지급 대기열·처리량·지연, 웹훅 오류율 |
+
+장애는 화면이 아니라 운영자 명령으로 만든다: `CTRL=<컨트롤 노드 IP> bash tests/demo/fault.sh item-stop | item-start | net-cut | net-restore | resend <주문번호> | status`.
+브라우저는 시험용 CA 를 모르므로 경고가 뜬다. 시연 PC 에서만 `secrets/tls/ca.crt` 를 신뢰하도록 추가하거나 경고를 확인하고 연다.
 
 ## 처음부터 구축하는 순서
 
@@ -53,8 +63,12 @@
 | 12 | `bash k8s/deploy.sh prepare` | 네임스페이스, DB 주소, DB CA, 앱별 Secret |
 | 13 | `bash k8s/deploy.sh pull-test` | 워커마다 이미지 pull |
 | 14 | `SELFCHECK_REQUIRE=verify-full,hostssl bash k8s/deploy.sh selfcheck` | Pod 안에서 DB 접속·권한·인증서 검증·평문 거부 |
-| 15 | `bash k8s/deploy.sh apps` | 앱 배포 |
-| 16 | `VIA=lb bash tests/cloud/e2e_roundtrip.sh 100` | 정상 흐름 100건 대조 (https, 시험용 CA 로 검증) |
+| 15 | `bash k8s/deploy.sh apps` | 앱 배포 (각 Pod 의 `/metrics` 포함) |
+| 16 | `bash k8s/deploy.sh shop` | 시연 상점(모의 결제사)과 item-server 접근 제한(NetworkPolicy) |
+| 17 | `bash k8s/deploy.sh resolve-images` | Prometheus·Grafana 이미지를 워커가 받아 digest 확인 → `k8s/approved-images.txt` 에 기록 (처음 한 번, 버전 바꿀 때) |
+| 18 | `bash k8s/deploy.sh monitoring` | Prometheus·Grafana (승인한 digest 고정 이미지) |
+| 19 | `bash config/lb/setup-lb.sh <LB> "<워커 3대>" --apply` | lb 에 `/shop/`·`/grafana/` 경로 추가 (10과 같은 스크립트, 16·18 뒤에 다시 실행) |
+| 20 | `VIA=lb bash tests/cloud/e2e_roundtrip.sh 100` | 정상 흐름 100건 대조 (https, 시험용 CA 로 검증) |
 
 - 6 → 7 → 8 순서를 지킨다: 인증서가 바뀐 뒤에 검증을 켜고, 모두 TLS 로 붙은 뒤에 평문을 막아야 접속이 끊기지 않는다.
 - 7·8 은 복제가 다시 붙는 동안 동기 복제 쓰기가 잠시 멈출 수 있다 (스크립트가 대기 시간을 잰다). 접수가 적은 때 실행한다.

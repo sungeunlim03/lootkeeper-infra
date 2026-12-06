@@ -1,0 +1,19 @@
+# 시연용 장애: dispatcher → item-server 통신만 끊는다 (item-server 는 살아 있고 인벤토리 조회도 됨)
+# k8s/netpol.yaml 과 같은 이름이라 적용하면 덮어쓰고, 복구는 k8s/netpol.yaml 을 다시 적용한다 (tests/demo/fault.sh)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: item-server-ingress
+  namespace: game
+  labels: {lk-demo: net-cut}
+spec:
+  podSelector:
+    matchLabels: {app: item-server}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}
+          podSelector: {matchLabels: {app: shop}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+          podSelector: {matchLabels: {app: prometheus}}
+      ports: [{port: 8080, protocol: TCP}]

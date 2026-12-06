@@ -124,6 +124,7 @@ BASE_ENV = {
     "ITEM_SERVER_URL": f"http://127.0.0.1:{ITM}", "FAULT_INJECTION": "1", "DB_POOL_TIMEOUT": "3",
     "DISPATCH_TIMEOUT": "1.5", "LEASE_SECONDS": "5", "BATCH_SIZE": "20", "CONCURRENCY": "8",
     "MAX_ATTEMPTS": "50", "BACKOFF_BASE": "0.2", "BACKOFF_MAX": "2", "POLL_INTERVAL": "0.2",
+    "METRICS_PORT": "0",  # T4 등에서 dispatcher 를 여러 번 띄우므로 지표 포트는 끔 (지표는 test_shop_demo.py D6 에서 시험)
 }
 
 

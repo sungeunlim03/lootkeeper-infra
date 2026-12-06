@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# 가짜 ssh: 옵션·호스트를 건너뛰고 마지막 인자를 이 PC 에서 실행
+cmd="${@: -1}"
+exec bash -c "$cmd"

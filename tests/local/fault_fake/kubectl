@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# 가짜 kubectl: FT_* 로 동작을 정한다
+a="$*"
+case "$a" in
+  *"scale deploy/item-server --replicas=0"*) [ "${FT_SCALE_FAIL:-0}" = 1 ] && { echo "error: scale" >&2; exit 1; }; echo 0 > "$FT/pods"; [ "${FT_STUCK:-0}" = 1 ] && echo 2 > "$FT/pods"; exit 0 ;;
+  *"scale deploy/item-server --replicas=2"*) exit 0 ;;
+  *"get pods -l app=item-server --no-headers"*) n=$(cat "$FT/pods" 2>/dev/null || echo 2); for i in $(seq 1 $n); do echo "item-server-x$i 1/1 Running"; done ;;
+  *"get pods -l app=item-server")  echo "NAME READY"; echo "item-server-x1 1/1 Terminating" ;;
+  *"rollout status"*) [ "${FT_ROLLOUT_FAIL:-0}" = 1 ] && { echo "timed out" >&2; exit 1; }; echo "successfully rolled out" ;;
+  "apply -f "*) f="${a#apply -f }"; f="${f/#\~/$HOME}"; [ "${FT_APPLY_FAIL:-0}" = 1 ] && { echo "error: apply" >&2; exit 1; }
+               [ "${FT_APPLY_NOOP:-0}" = 1 ] || cp "$f" "$FT/policy" ;;
+  *"jsonpath={.spec.ingress[0].from[*].podSelector.matchLabels.app}"*) grep -oE 'app: (dispatcher|shop|prometheus)' "$FT/policy" | awk '{print $2}' | tr '\n' ' ' | sed 's/ $//' ;;
+  *"jsonpath={.metadata.labels.lk-demo}"*) grep -q 'lk-demo' "$FT/policy" && echo net-cut || true ;;
+  *"label networkpolicy"*) exit 0 ;;
+  *) echo "unexpected kubectl $a" >&2; exit 3 ;;
+esac

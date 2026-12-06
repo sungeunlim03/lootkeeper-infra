@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+src="${@: -2:1}"; cp "$src" "$FT/$(echo "${@: -1}" | sed "s/.*://")"

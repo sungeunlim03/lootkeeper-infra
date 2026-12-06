@@ -4,7 +4,9 @@
 # - trivy config: 전체 결과는 실행 요약에 남기고, 발견 사항이 하나라도 있으면(심각도 무관) 실패
 #   예외는 .trivyignore.yaml 에 규칙 ID·대상·사유·만료일을 적은 것만 인정
 #   검사 규칙은 바이너리 내장판(--skip-check-update). 로그의 "Falling back to embedded checks" ERROR 줄은 이 때문이며 정상
-# - 잘못 통과 방지: 검사한 파일 종류·검사 항목 수가 0 이면 실패, k8s image 는 IMAGE_REF 자리표시자만 허용
+# - 잘못 통과 방지: 검사한 파일 종류·검사 항목 수가 0 이면 실패
+# - image 검사(tests/ci/check_images.py): YAML 을 파싱해 모든 컨테이너 image 가 앱 자리표시자(IMAGE_REF)이거나
+#   승인 목록(k8s/approved-images.txt, 이름:태그@sha256 고정)의 자리표시자인지 확인. 줄 단위 정규식은 흐름 표기를 놓쳐서 바꿈
 # 공급망 보호
 # - 외부 action 은 커밋 SHA 로 고정 (태그는 다시 가리킬 수 있음: 2026-03 trivy-action 태그 변조 사건)
 # - tflint·trivy 바이너리는 버전 고정 + SHA-256 고정값으로 확인한 뒤에만 실행
@@ -19,6 +21,7 @@ on:
       - "app/Dockerfile"
       - ".trivyignore.yaml"
       - ".github/workflows/iac.yml"
+      - "tests/ci/check_images.py"
   pull_request:
     paths:
       - "terraform/**"
@@ -26,6 +29,7 @@ on:
       - "app/Dockerfile"
       - ".trivyignore.yaml"
       - ".github/workflows/iac.yml"
+      - "tests/ci/check_images.py"
   workflow_dispatch:
 
 permissions:
@@ -123,13 +127,10 @@ jobs:
           jq -e '[.Results[]? | select(.Type=="terraform")] | length > 0' trivy.json >/dev/null \
             || { echo "실패: terraform 을 검사 대상으로 찾지 못함"; exit 1; }
 
-      - name: image 자리표시자 검사 (KSV-0013 예외가 진짜 태그를 가리지 않도록)
+      - name: image 검사 (YAML 파싱, 앱 자리표시자 또는 승인한 digest 고정 이미지만)
         run: |
-          bad=$(grep -rnE '^[[:space:]]*(-[[:space:]]*)?image:' k8s | grep -vE 'image:[[:space:]]*IMAGE_REF[[:space:]]*$' || true)
-          n=$(grep -rcE '^[[:space:]]*(-[[:space:]]*)?image:[[:space:]]*IMAGE_REF[[:space:]]*$' k8s | awk -F: '{s+=$2} END {print s+0}')
-          echo "IMAGE_REF 를 쓰는 image 줄: $n 개"
-          [ "$n" -gt 0 ] || { echo "실패: image 줄을 찾지 못함"; exit 1; }
-          [ -z "$bad" ] || { echo "실패: k8s 의 image 는 IMAGE_REF 만 허용 (배포 스크립트가 digest 로 채움)"; echo "$bad"; exit 1; }
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --user --quiet "pyyaml==6.0.3"
+          python3 tests/ci/check_images.py .
 
       - name: trivy 판정 (예외 파일 밖의 발견 사항이 하나라도 있으면 실패)
         run: |

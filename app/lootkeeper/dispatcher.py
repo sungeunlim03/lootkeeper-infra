@@ -13,10 +13,18 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
+from prometheus_client import Counter, Histogram, start_http_server
 
 from .common import env, make_pool
 
 log = logging.getLogger("dispatcher")
+
+# 지표 (Prometheus, METRICS_PORT 에서 /metrics): 전달 시도 결과와 "결제 접수 → 지급 완료" 지연
+ATTEMPTS = Counter("lk_dispatch_attempts_total", "지급 요청 시도 수 (결과별)", ["result"])
+DELIVERY_SECONDS = Histogram("lk_delivery_latency_seconds", "접수(received_at)부터 지급 완료 기록까지 걸린 시간",
+                             buckets=(0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600, 1800, 3600))
+for _r in ("delivered", "retry", "dead", "lease_lost", "record_failed"):
+    ATTEMPTS.labels(_r)
 
 CLAIM_SQL = """
 WITH c AS (
@@ -41,6 +49,7 @@ DONE_SQL = """
 UPDATE events
    SET status = 'delivered', delivered_at = now(), lease_owner = NULL, lease_until = NULL, last_error = NULL
  WHERE event_id = %(event_id)s AND lease_owner = %(owner)s AND status = 'in_flight'
+RETURNING EXTRACT(EPOCH FROM delivered_at - received_at)
 """
 
 RETRY_SQL = """
@@ -60,11 +69,18 @@ def claim(pool, owner, batch, lease_seconds):
             return [dict(zip(cols, r)) for r in cur.fetchall()]
 
 
-def finish_ok(pool, event_id, owner):
-    """반환값: 갱신된 행 수 (0이면 임대를 잃은 것)."""
+def finish_ok_latency(pool, event_id, owner):
+    """반환값: (갱신된 행 수, 접수부터 지급 완료까지 초). 행 수 0 이면 임대를 잃은 것."""
     with pool.connection() as conn:
         with conn.transaction():
-            return conn.execute(DONE_SQL, {"event_id": event_id, "owner": owner}).rowcount
+            cur = conn.execute(DONE_SQL, {"event_id": event_id, "owner": owner})
+            row = cur.fetchone()
+            return cur.rowcount, (float(row[0]) if row and row[0] is not None else None)
+
+
+def finish_ok(pool, event_id, owner):
+    """반환값: 갱신된 행 수 (0이면 임대를 잃은 것)."""
+    return finish_ok_latency(pool, event_id, owner)[0]
 
 
 def finish_retry(pool, event_id, owner, error, delay, max_attempts, fatal=False):
@@ -107,6 +123,7 @@ class Dispatcher:
             self.deliver(evt, owner)
         except Exception as exc:
             self.record_failures += 1
+            ATTEMPTS.labels("record_failed").inc()
             log.warning("result not recorded for %s, will be retried after lease expiry: %s",
                         evt["event_id"], exc)
 
@@ -118,9 +135,15 @@ class Dispatcher:
             self._retry(evt, owner, f"{type(exc).__name__}: {exc}")
             return
         if r.status_code == 200:
-            if finish_ok(self.pool, evt["event_id"], owner) == 0:
+            n, latency = finish_ok_latency(self.pool, evt["event_id"], owner)
+            if n == 0:
                 self.lost_leases += 1
+                ATTEMPTS.labels("lease_lost").inc()
                 log.warning("lease lost before recording delivery: %s", evt["event_id"])
+            else:
+                ATTEMPTS.labels("delivered").inc()
+                if latency is not None:
+                    DELIVERY_SECONDS.observe(latency)
         elif r.status_code == 409:
             # 같은 ID에 다른 내용: 재시도해도 해결되지 않으므로 실패 보관함으로
             self._retry(evt, owner, "409 conflict at item-server", fatal=True)
@@ -131,7 +154,11 @@ class Dispatcher:
         delay = backoff(evt["attempts"], self.backoff_base, self.backoff_max)
         if finish_retry(self.pool, evt["event_id"], owner, error, delay, self.max_attempts, fatal) == 0:
             self.lost_leases += 1
+            ATTEMPTS.labels("lease_lost").inc()
             log.warning("lease lost before recording retry: %s", evt["event_id"])
+        else:
+            dead = fatal or evt["attempts"] >= self.max_attempts
+            ATTEMPTS.labels("dead" if dead else "retry").inc()
 
     def run(self):
         signal.signal(signal.SIGTERM, lambda *_: setattr(self, "running", False))
@@ -158,6 +185,9 @@ class Dispatcher:
 
 def main():
     logging.basicConfig(level=env("LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    port = env("METRICS_PORT", "9100", int)
+    if port > 0:
+        start_http_server(port)  # HTTP 가 없는 작업자라 지표용 작은 서버를 따로 띄운다 (0 이면 끔)
     Dispatcher().run()
 
 

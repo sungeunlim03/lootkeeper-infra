@@ -1,0 +1,22 @@
+# item-server(게임사 지급 서버)로 들어오는 연결 제한 (설계 9장 "다른 Pod → item-server: dispatcher 만")
+# - 허용: lootkeeper/dispatcher(지급 요청), shop/shop(시연 상점의 인벤토리 조회), monitoring/prometheus(/metrics)
+# - 그 밖의 Pod 는 막힌다. 노드에서 오는 상태 확인(kubelet probe)은 Calico 가 기본으로 허용 (적용 후 Ready 유지로 확인)
+# - 시연용 "네트워크 단절"은 k8s/demo/netpol-cut.yaml 이 같은 이름으로 dispatcher 줄만 뺀 판을 덮어쓴다 (tests/demo/fault.sh)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: item-server-ingress
+  namespace: game
+spec:
+  podSelector:
+    matchLabels: {app: item-server}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: lootkeeper}}
+          podSelector: {matchLabels: {app: dispatcher}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}
+          podSelector: {matchLabels: {app: shop}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+          podSelector: {matchLabels: {app: prometheus}}
+      ports: [{port: 8080, protocol: TCP}]

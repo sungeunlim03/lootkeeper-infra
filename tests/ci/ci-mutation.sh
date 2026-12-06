@@ -2,12 +2,12 @@
 # CI(iac-check) 잘못 통과 방지 시험: 일부러 결함을 하나씩 넣은 브랜치를 올려, 각 결함이 기대한 단계에서 실패하는지 본다.
 # - 결함마다 main 에서 새 브랜치를 따로 만든다 (결함이 섞이지 않게). main 은 바꾸지 않는다
 # - image 빌드 워크플로는 main 에서만 돌므로 이미지는 만들어지지 않는다
-# 사용: bash tests/ci/ci-mutation.sh            → 브랜치 5개 생성·push
+# 사용: bash tests/ci/ci-mutation.sh            → 브랜치 6개 생성·push
 #       bash tests/ci/ci-mutation.sh --cleanup  → 로컬·원격 시험 브랜치 삭제
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 PFX=ci-mutation
-CASES="m1-fmt m2-validate m3-tflint m4-trivy m5-image"
+CASES="m1-fmt m2-validate m3-tflint m4-trivy m5-image m6-image-flow"
 
 if [ "${1:-}" = "--cleanup" ]; then
   git switch main
@@ -42,7 +42,10 @@ mutate() {
     m5-image)
       perl -pi -e 's/^      image: IMAGE_REF$/      image: ghcr.io\/sungeunlim03\/lootkeeper:latest/' k8s/checks/pull-test.yaml
       grep -q 'lootkeeper:latest' k8s/checks/pull-test.yaml
-      F=k8s/checks/pull-test.yaml; WHY=":latest 태그 (KSV-0013 예외 경로라 trivy 판정은 못 잡음 → image 자리표시자 검사가 잡아야 함)"; EXP="trivy 작업 / image 자리표시자 검사" ;;
+      F=k8s/checks/pull-test.yaml; WHY=":latest 태그 (KSV-0013 예외 경로라 trivy 판정은 못 잡음 → image 검사가 잡아야 함)"; EXP="trivy 작업 / image 검사" ;;
+    m6-image-flow)
+      printf -- '---\napiVersion: v1\nkind: Pod\nmetadata: {name: ci-mutation-flow, namespace: shop}\nspec: {containers: [{name: c, image: "busybox:latest"}]}\n' >> k8s/shop.yaml
+      F=k8s/shop.yaml; WHY="한 줄 흐름 표기 image (예전 줄 단위 검사가 놓치던 형태, YAML 파싱 검사가 잡아야 함)"; EXP="trivy 작업 / image 검사" ;;
   esac
 }
 
@@ -56,5 +59,5 @@ for c in $CASES; do
   git switch -q main
 done
 echo
-echo "기준 커밋(main): $BASE. Actions 의 iac-check 에서 위 5개 실행이 모두 빨간색이고, 실패 단계가 기대와 같은지 확인"
+echo "기준 커밋(main): $BASE. Actions 의 iac-check 에서 위 6개 실행이 모두 빨간색이고, 실패 단계가 기대와 같은지 확인"
 echo "확인 뒤 정리: bash tests/ci/ci-mutation.sh --cleanup"

@@ -1,0 +1,65 @@
+# 시연용 게임 상점 + 모의 결제사 (app/lootkeeper/shop.py)
+# - 브라우저 → lb https /shop/ → 이 Pod. 구매하면 서명한 결제 완료 알림을 lb https 로 receiver 에 보낸다 (실제 결제사와 같은 경로)
+# - 서명 키는 Secret shop-webhook 파일로만 (브라우저·환경 변수·명령 인자에 없음)
+# - 지급 상태는 status-api, 인벤토리는 item-server 를 서버끼리 조회
+# - 주문·재시도 대기는 메모리에만 있어서 replicas 1 (시연용 단순화, 보고서에 적음)
+# - /admin/resend 는 Pod 안(127.0.0.1)에서만 받는다. lb 는 /shop/ 만 넘긴다
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+  namespace: shop
+  labels: {app: shop}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: shop}
+  template:
+    metadata:
+      labels: {app: shop}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8080", prometheus.io/path: /metrics}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: shop
+          image: IMAGE_REF
+          command: ["uvicorn", "lootkeeper.shop:app", "--host", "0.0.0.0", "--port", "8080"]
+          ports: [{containerPort: 8080, name: http}]
+          env:
+            - {name: RECEIVER_URL, valueFrom: {configMapKeyRef: {name: lk-public, key: lb_url}}}
+            - {name: RECEIVER_CA_FILE, value: /var/run/lk/ca/ca.crt}
+            - {name: WEBHOOK_SECRETS_FILE, value: /var/run/lk/webhook/secrets}
+            - {name: STATUS_API_URL, value: "http://status-api.lootkeeper.svc.cluster.local"}
+            - {name: ITEM_SERVER_URL, value: "http://item-server.game.svc.cluster.local:8080"}
+          volumeMounts:
+            - {name: webhook, mountPath: /var/run/lk/webhook, readOnly: true}
+            - {name: ca, mountPath: /var/run/lk/ca, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5, failureThreshold: 2}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, failureThreshold: 3}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - {name: webhook, secret: {secretName: shop-webhook, defaultMode: 0440}}
+        - {name: ca, configMap: {name: lk-db-ca}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+  namespace: shop
+spec:
+  type: NodePort
+  selector: {app: shop}
+  ports: [{port: 80, targetPort: http, nodePort: 30082}]

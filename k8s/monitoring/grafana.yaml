@@ -1,0 +1,103 @@
+# Grafana: 운영자 대시보드 (lb https /grafana/ 로만 접속, 로그인 필요)
+# - 관리자 비밀번호는 Secret grafana-admin 을 파일로 붙여 __FILE 설정으로 읽는다 (환경 변수 값·저장소에 없음)
+# - 데이터 원본(Prometheus)과 대시보드는 파일로 미리 넣는다(provisioning). 화면에서 바꾼 내용은 Pod 가 다시 뜨면 사라진다
+#   → 대시보드 원본은 k8s/monitoring/dashboard-lootkeeper.json (deploy.sh monitoring 이 ConfigMap 으로 만든다)
+# - 외부 통신(업데이트 확인·사용 통계·아바타)은 끈다
+# - IMAGE_GRAFANA 는 deploy.sh 가 k8s/approved-images.txt 의 digest 고정 주소로 바꿔 넣는다
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-provisioning
+  namespace: monitoring
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus.monitoring.svc.cluster.local:9090
+        isDefault: true
+        jsonData: {timeInterval: 5s}
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: lootkeeper
+        folder: LootKeeper
+        type: file
+        disableDeletion: true
+        allowUiUpdates: false
+        options: {path: /etc/grafana/dashboards}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: monitoring
+  labels: {app: grafana}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: grafana}
+  template:
+    metadata:
+      labels: {app: grafana}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10472     # 이미지 기본값 472 대신 10000 넘는 UID (호스트 사용자와 겹치지 않게). 데이터는 emptyDir + fsGroup
+        runAsGroup: 10472
+        fsGroup: 10472
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: grafana
+          image: IMAGE_GRAFANA
+          ports: [{containerPort: 3000, name: http}]
+          env:
+            - {name: GF_SERVER_ROOT_URL, valueFrom: {configMapKeyRef: {name: lk-public, key: grafana_url}}}
+            - {name: GF_SERVER_SERVE_FROM_SUB_PATH, value: "true"}
+            - {name: GF_SECURITY_ADMIN_USER, value: admin}
+            - {name: GF_SECURITY_ADMIN_PASSWORD__FILE, value: /var/run/grafana/admin-password}
+            - {name: GF_SECURITY_COOKIE_SECURE, value: "true"}
+            - {name: GF_SECURITY_DISABLE_GRAVATAR, value: "true"}
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+            - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "false"}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false"}
+            - {name: GF_NEWS_NEWS_FEED_ENABLED, value: "false"}
+            - {name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /etc/grafana/dashboards/lootkeeper.json}
+          volumeMounts:
+            - {name: admin, mountPath: /var/run/grafana, readOnly: true}
+            - {name: provisioning, mountPath: /etc/grafana/provisioning/datasources/datasources.yaml, subPath: datasources.yaml, readOnly: true}
+            - {name: provisioning, mountPath: /etc/grafana/provisioning/dashboards/dashboards.yaml, subPath: dashboards.yaml, readOnly: true}
+            - {name: dashboards, mountPath: /etc/grafana/dashboards, readOnly: true}
+            - {name: data, mountPath: /var/lib/grafana}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe: {httpGet: {path: /api/health, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /api/health, port: http}, periodSeconds: 20, initialDelaySeconds: 30}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - {name: admin, secret: {secretName: grafana-admin, defaultMode: 0440}}
+        - {name: provisioning, configMap: {name: grafana-provisioning}}
+        - {name: dashboards, configMap: {name: grafana-dashboards}}
+        - {name: data, emptyDir: {sizeLimit: 512Mi}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: monitoring
+spec:
+  type: NodePort
+  selector: {app: grafana}
+  ports: [{port: 3000, targetPort: http, nodePort: 30300}]

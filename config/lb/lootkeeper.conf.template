@@ -7,6 +7,8 @@
 # - 서비스는 443(TLS)에서만. 인증서는 config/tls/make-certs.sh 의 시험용 CA 가 발급 (lb IP 를 이름에 포함)
 # - 80 은 lb 상태 확인만 받는다. 평문 웹훅은 403 으로 거부(본문이 이미 평문으로 왔으므로 되돌려 보내지 않음),
 #   상태 조회는 https 로 안내(308)
+# - /shop/ → 시연 상점(NodePort 30082, GET·POST 만). Pod 의 /admin·/metrics 는 넘기지 않는다(그 밖의 경로는 404)
+# - /grafana/ → Grafana(NodePort 30300, 로그인 필요). Prometheus 는 바깥에 열지 않는다
 
 log_format lk_upstream '$remote_addr [$time_iso8601] "$request" $status rt=$request_time '
                        'up=$upstream_addr ust=$upstream_status urt=$upstream_response_time rid=$request_id';
@@ -19,6 +21,16 @@ __RECEIVER_SERVERS__
 upstream lk_status {
 __STATUS_SERVERS__
     keepalive 16;
+}
+
+upstream lk_shop {
+__SHOP_SERVERS__
+    keepalive 8;
+}
+
+upstream lk_grafana {
+__GRAFANA_SERVERS__
+    keepalive 8;
 }
 
 server {
@@ -79,6 +91,19 @@ server {
     location /status/ {
         limit_except GET { deny all; }
         proxy_pass http://lk_status;
+    }
+
+    location = /shop {
+        return 301 /shop/;
+    }
+    location /shop/ {
+        limit_except GET POST { deny all; }
+        proxy_pass http://lk_shop;
+    }
+
+    location /grafana/ {
+        client_max_body_size 1m;
+        proxy_pass http://lk_grafana;
     }
 
     location / {

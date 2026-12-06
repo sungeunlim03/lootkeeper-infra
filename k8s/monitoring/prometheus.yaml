@@ -1,0 +1,169 @@
+# Prometheus (설계 3장 모니터링). 앱 Pod 의 /metrics 를 5초마다 읽는다
+# - 대상: lootkeeper·game·shop 네임스페이스에서 prometheus.io/scrape: "true" 표시가 있는 Running Pod
+# - 권한: 그 세 네임스페이스의 Pod 목록 읽기만 (Role). 노드·kubelet 프록시 권한은 주지 않는다
+#   → CPU·메모리는 앱 프로세스가 내보내는 process_* 지표로 본다 (노드 전체 지표는 범위 밖)
+# - 저장소(StorageClass)가 없어 데이터는 emptyDir: Pod 가 다시 뜨면 사라진다 → 시험마다 결과를 파일로 따로 남긴다
+# - IMAGE_PROMETHEUS 는 deploy.sh 가 k8s/approved-images.txt 의 digest 고정 주소로 바꿔 넣는다
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  namespace: monitoring
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: monitoring
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 5s
+      evaluation_interval: 5s
+    rule_files: [/etc/prometheus/rules.yml]
+    scrape_configs:
+      - job_name: prometheus
+        static_configs: [{targets: ["localhost:9090"]}]
+      - job_name: lootkeeper-pods
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces: {names: [lootkeeper, game, shop]}
+        relabel_configs:
+          - {source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape], action: keep, regex: "true"}
+          - {source_labels: [__meta_kubernetes_pod_phase], action: keep, regex: Running}
+          - {source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path], target_label: __metrics_path__, regex: (.+)}
+          - {source_labels: [__meta_kubernetes_pod_ip, __meta_kubernetes_pod_annotation_prometheus_io_port], regex: "(.+);(.+)", replacement: "$1:$2", target_label: __address__}
+          - {source_labels: [__meta_kubernetes_namespace], target_label: namespace}
+          - {source_labels: [__meta_kubernetes_pod_name], target_label: pod}
+          - {source_labels: [__meta_kubernetes_pod_label_app], target_label: app}
+          - {source_labels: [__meta_kubernetes_pod_node_name], target_label: node}
+  rules.yml: |
+    groups:
+      - name: lootkeeper
+        rules:
+          # status-api 가 2개라 같은 값이 두 번 나온다 → max 로 하나만
+          - record: lk:queue_waiting
+            expr: max(lk_queue_events{status=~"pending|in_flight"}) by (status)
+          - record: lk:queue_oldest_waiting_seconds
+            expr: max(lk_queue_oldest_waiting_seconds)
+          - record: lk:delivered_per_second
+            expr: sum(rate(lk_dispatch_attempts_total{result="delivered"}[1m]))
+          - record: lk:delivery_latency_p95_seconds
+            expr: histogram_quantile(0.95, sum by (le) (rate(lk_delivery_latency_seconds_bucket[5m])))
+          - record: lk:webhook_error_ratio
+            expr: sum(rate(lk_webhook_requests_total{result="unavailable"}[1m])) / clamp_min(sum(rate(lk_webhook_requests_total[1m])), 1e-9)
+          - record: lk:webhook_p95_seconds
+            expr: histogram_quantile(0.95, sum by (le) (rate(lk_webhook_duration_seconds_bucket[5m])))
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: monitoring
+  labels: {app: prometheus}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: prometheus}
+  template:
+    metadata:
+      labels: {app: prometheus}
+    spec:
+      serviceAccountName: prometheus
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: prometheus
+          image: IMAGE_PROMETHEUS
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=7d
+            - --web.listen-address=:9090
+          ports: [{containerPort: 9090, name: http}]
+          volumeMounts:
+            - {name: config, mountPath: /etc/prometheus, readOnly: true}
+            - {name: data, mountPath: /prometheus}
+          readinessProbe: {httpGet: {path: /-/ready, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /-/healthy, port: http}, periodSeconds: 20}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - {name: config, configMap: {name: prometheus-config}}
+        - {name: data, emptyDir: {sizeLimit: 2Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: monitoring
+spec:
+  type: ClusterIP
+  selector: {app: prometheus}
+  ports: [{port: 9090, targetPort: http}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-pod-reader
+  namespace: lootkeeper
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: prometheus-pod-reader
+  namespace: lootkeeper
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: prometheus-pod-reader}
+subjects:
+  - {kind: ServiceAccount, name: prometheus, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-pod-reader
+  namespace: game
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: prometheus-pod-reader
+  namespace: game
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: prometheus-pod-reader}
+subjects:
+  - {kind: ServiceAccount, name: prometheus, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-pod-reader
+  namespace: shop
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: prometheus-pod-reader
+  namespace: shop
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: prometheus-pod-reader}
+subjects:
+  - {kind: ServiceAccount, name: prometheus, namespace: monitoring}

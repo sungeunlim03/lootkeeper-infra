@@ -15,3 +15,15 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: lk-audit
+---
+# shop: 시연용 게임 상점 + 모의 결제사 (결제 완료 알림을 서명해 보내므로 서명 키 Secret 을 따로 받는다)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+---
+# monitoring: Prometheus·Grafana (앱 Pod 의 /metrics 를 읽기만 한다)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring

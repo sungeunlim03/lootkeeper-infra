@@ -7,6 +7,9 @@
 #   pull-test : 워커마다 이미지 pull·실행 확인
 #   selfcheck : 앱 계정 4개로 Pod 에서 DB 접속·출발지·권한·TLS 확인 (SELFCHECK_REQUIRE=verify-full,hostssl 로 엄격하게)
 #   apps      : 앱 배포 (receiver·dispatcher·status-api·item-server)
+#   shop      : 시연 상점(shop 네임스페이스)과 item-server 접근 제한(NetworkPolicy) 적용
+#   resolve-images : k8s/approved-images.txt 의 이름:태그를 워커가 실제로 받아 digest 를 확인하고 그 파일에 적는다
+#   monitoring: Prometheus·Grafana (승인 목록의 digest 고정 이미지로)
 #   status    : 배포 상태 보기
 #
 # 비밀 값 처리
@@ -16,7 +19,7 @@
 # - 컨트롤 노드에 ~/lk-k8s 폴더(매니페스트 사본)를 만든다. 비밀 값은 이 폴더에 쓰지 않는다
 set -euo pipefail
 
-STEP="${1:?단계 필요: prepare | pull-test | selfcheck | apps | status}"
+STEP="${1:?단계 필요: prepare | pull-test | selfcheck | apps | shop | resolve-images | monitoring | status}"
 : "${CTRL:?CTRL(컨트롤 노드 IP) 환경 변수가 필요합니다}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 "cloud@$CTRL")
@@ -41,16 +44,23 @@ case "$STEP" in
   prepare)
     DB_ENV="$ROOT/secrets/db.env"; WH_ENV="$ROOT/secrets/webhook.env"
     [ -f "$DB_ENV" ] || { echo "중단: secrets/db.env 가 없습니다 (config/db/setup-db.sh 가 만든 파일)"; exit 1; }
+    GF_ENV="$ROOT/secrets/grafana.env"
     if [ ! -f "$WH_ENV" ]; then
       (umask 077; echo "WEBHOOK_SECRET=$(openssl rand -hex 32)" > "$WH_ENV")
       echo "새로 만듦: secrets/webhook.env (권한 600)"
     fi
-    for f in "$DB_ENV" "$WH_ENV"; do
+    if [ ! -f "$GF_ENV" ]; then
+      (umask 077; echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)" > "$GF_ENV")
+      echo "새로 만듦: secrets/grafana.env (권한 600, Grafana 관리자 비밀번호)"
+    fi
+    for f in "$DB_ENV" "$WH_ENV" "$GF_ENV"; do
       git -C "$ROOT" check-ignore -q "$f" || { echo "중단: $f 가 Git 무시 대상이 아닙니다"; exit 1; }
     done
     # shellcheck disable=SC1090
-    . "$DB_ENV"; . "$WH_ENV"
-    HOSTS=$(terraform -chdir="$ROOT/terraform" output -json vm_ips | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["db-1"] + "," + d["db-2"])')
+    . "$DB_ENV"; . "$WH_ENV"; . "$GF_ENV"
+    VMS=$(terraform -chdir="$ROOT/terraform" output -json vm_ips)
+    HOSTS=$(echo "$VMS" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["db-1"] + "," + d["db-2"])')
+    LB=$(echo "$VMS" | python3 -c 'import json,sys; print(json.load(sys.stdin)["lb"])')
     echo "== 매니페스트 복사, 네임스페이스"
     sync_manifests
     "${SSH[@]}" "kubectl apply -f ~/lk-k8s/namespaces.yaml"
@@ -61,18 +71,24 @@ case "$STEP" in
     echo "== DB 서버 인증서를 검증할 시험용 CA (공개 정보, ConfigMap lk-db-ca)"
     CA="$ROOT/secrets/tls/ca.crt"
     if [ -f "$CA" ]; then
-      for ns in lootkeeper game lk-audit; do
+      for ns in lootkeeper game lk-audit shop; do
         "${SSH[@]}" "kubectl -n $ns create configmap lk-db-ca --from-file=ca.crt=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - >/dev/null && echo '  ConfigMap $ns/lk-db-ca 적용'" < "$CA"
       done
     else
       echo "  중단: secrets/tls/ca.crt 없음 (config/tls/make-certs.sh 먼저). 앱은 verify-full 로 접속하므로 CA 가 필요"; exit 1
     fi
+    echo "== 공개 주소 ConfigMap lk-public (shop 은 lb https 로 결제 알림을 보내고, Grafana 는 /grafana/ 아래에서 열림)"
+    for ns in shop monitoring; do
+      "${SSH[@]}" "kubectl -n $ns create configmap lk-public --from-literal=lb_url=https://$LB --from-literal=grafana_url=https://$LB/grafana/ --dry-run=client -o yaml | kubectl apply -f - >/dev/null && echo '  ConfigMap $ns/lk-public 적용'"
+    done
     echo "== 앱별 Secret (각 앱은 자기 비밀번호만 받는다)"
     put_secret lootkeeper lk-receiver-db   password "$RECEIVER_PW"
     put_secret lootkeeper lk-dispatcher-db password "$DISPATCHER_PW"
     put_secret lootkeeper lk-status-db     password "$STATUS_PW"
     put_secret game       game-item-db     password "$ITEM_PW"
     put_secret lootkeeper lk-webhook       secrets  "$WEBHOOK_SECRET"
+    put_secret shop       shop-webhook     secrets  "$WEBHOOK_SECRET"   # 시연 상점 = 모의 결제사 (서명하는 쪽)
+    put_secret monitoring grafana-admin    admin-password "$GRAFANA_ADMIN_PASSWORD"
     # 감사 계정은 config/db/add-audit-role.sh 를 적용한 뒤에만 있다. 대조 Job 네임스페이스에만 둔다
     if [ -n "${AUDIT_PW:-}" ]; then
       put_secret lk-audit lk-audit-db      password "$AUDIT_PW"
@@ -97,8 +113,71 @@ case "$STEP" in
       "${SSH[@]}" "kubectl -n ${d%%/*} rollout status deploy/${d##*/} --timeout=180s"
     done
     ;;
+  shop)
+    need_image; sync_manifests
+    "${SSH[@]}" "kubectl apply -f ~/lk-k8s/netpol.yaml && sed 's#IMAGE_REF#$IMAGE#' ~/lk-k8s/shop.yaml | kubectl apply -f -"
+    "${SSH[@]}" "kubectl -n shop rollout status deploy/shop --timeout=180s"
+    echo "== NetworkPolicy 적용 뒤 item-server 상태 (Ready 가 유지돼야 함: 노드의 상태 확인은 막히지 않아야 한다)"
+    "${SSH[@]}" "sleep 15; kubectl -n game get pods -l app=item-server -o wide; kubectl -n game get networkpolicy"
+    ;;
+  resolve-images)
+    sync_manifests
+    LIST="$ROOT/k8s/approved-images.txt"
+    # 한 줄로 이어 붙인다 (줄바꿈이 남으면 원격 셸이 두 번째 이미지를 명령으로 실행해 버린다: 12/7 실제 발생)
+    REFS=$(grep -E '^IMAGE_[A-Z0-9_]+=' "$LIST" | sed -E 's/^[^=]+=//; s/@sha256:.*$//' | tr '\n' ' ' | sed 's/ *$//')
+    NREF=$(echo "$REFS" | wc -w | tr -d ' ')
+    for r in $REFS; do [[ "$r" =~ ^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+$ ]] || { echo "중단: 이름:태그 형식이 아님: $r"; exit 1; }; done
+    echo "== 워커에서 받아 digest 확인 (${NREF}개): $REFS"
+    OUT=$("${SSH[@]}" "bash ~/lk-k8s/checks/resolve-digest.sh $REFS")
+    echo "$OUT"
+    NGOT=$(echo "$OUT" | grep -cE '@sha256:[0-9a-f]{64}$' || true)
+    [ "$NGOT" = "$NREF" ] || { echo "중단: digest 를 ${NREF}개 중 ${NGOT}개만 얻음. 승인 목록은 바꾸지 않음"; exit 1; }
+    echo "$OUT" | python3 -c '
+import re, sys
+path = sys.argv[1]
+got = {}
+for line in sys.stdin:
+    line = line.strip()
+    m = re.fullmatch(r"([^@]+)@(sha256:[0-9a-f]{64})", line)
+    if m:
+        got[m.group(1)] = line
+lines = open(path, encoding="utf-8").read().splitlines()
+out = []
+for l in lines:
+    k, sep, v = l.partition("=")
+    ref = re.sub(r"@sha256:.*$", "", v) if sep else None
+    out.append(f"{k}={got[ref]}" if sep and not l.startswith("#") and ref in got else l)
+open(path, "w", encoding="utf-8").write("\n".join(out) + "\n")
+print(f"k8s/approved-images.txt 에 {len(got)}개 기록. git diff k8s/approved-images.txt 로 확인 후 커밋")
+' "$LIST"
+    ;;
+  monitoring)
+    sync_manifests
+    LIST="$ROOT/k8s/approved-images.txt"
+    SEDS=""
+    while IFS='=' read -r key val; do
+      [[ "$key" =~ ^IMAGE_[A-Z0-9_]+$ ]] || continue
+      [[ "$val" =~ ^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] \
+        || { echo "중단: $key 가 digest 고정이 아님 ($val). bash k8s/deploy.sh resolve-images 먼저"; exit 1; }
+      SEDS="$SEDS -e s#$key#$val#"
+    done < "$LIST"
+    "${SSH[@]}" "kubectl -n monitoring create configmap grafana-dashboards --from-file=lootkeeper.json=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - >/dev/null && echo '  ConfigMap monitoring/grafana-dashboards 적용'" < "$ROOT/k8s/monitoring/dashboard-lootkeeper.json"
+    "${SSH[@]}" "sed $SEDS ~/lk-k8s/monitoring/prometheus.yaml | kubectl apply -f - && sed $SEDS ~/lk-k8s/monitoring/grafana.yaml | kubectl apply -f -"
+    for d in prometheus grafana; do
+      "${SSH[@]}" "kubectl -n monitoring rollout status deploy/$d --timeout=240s"
+    done
+    echo "== Prometheus 가 읽고 있는 대상 (app 별 정상/전체)"
+    "${SSH[@]}" "kubectl -n monitoring exec deploy/prometheus -- wget -qO- 'http://localhost:9090/api/v1/targets?state=active'" \
+      | python3 -c 'import json,sys,collections
+d=json.load(sys.stdin)["data"]["activeTargets"]
+c=collections.defaultdict(lambda:[0,0])
+for t in d:
+    a=t["labels"].get("app", t["labels"].get("job"))
+    c[a][1]+=1; c[a][0]+= t["health"]=="up"
+for a,(u,n) in sorted(c.items()): print(f"  {a:<12} {u}/{n} up")'
+    ;;
   status)
-    "${SSH[@]}" "kubectl get pods,svc -n lootkeeper -o wide; echo; kubectl get pods,svc -n game -o wide"
+    "${SSH[@]}" "for ns in lootkeeper game shop monitoring; do kubectl get pods,svc -n \$ns -o wide; echo; done"
     ;;
   *)
     echo "알 수 없는 단계: $STEP"; exit 1 ;;

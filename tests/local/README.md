@@ -88,3 +88,27 @@ bash tests/local/test_db_tls.sh     # root, Ubuntu postgresql-16 + postgresql-co
 - 범위: 같은 기계라 출발지 주소·포트가 클라우드와 다르다. 클라우드와 같은 조건을 위해 Ubuntu 기본 루프백 복제 규칙은 주석 처리한다
 
 selfcheck 시험(`test_selfcheck.py`)에 S8~S11 추가: TLS 를 켠 시험 DB 에서 verify-full·hostssl 통과, 아직 host 인데 hostssl 요구·sslmode 기본값으로 verify-full 요구·엉뚱한 CA 는 실패로 잡음
+
+## 시연 상점 흐름·지표 시험 (12/4 추가)
+
+실행: `python3 -u tests/local/test_shop_demo.py` (root, PostgreSQL 16 단일 서버). 결과: `tests/local/results/<시각>-shop/`
+
+| 시험 | 확인할 결과 |
+|---|---|
+| D1 정상 구매 | 구매 → 접수(2xx) → 지급 완료, 인벤토리 증가. 페이지·상품 목록·보안 헤더(CSP) |
+| D2 지급 서버 중단 | 중단 중 구매는 "접수 완료 · 지급 대기"에 머물고, 인벤토리 조회는 503. 복구 후 재구매 없이 전부 지급, 수량 정확 |
+| D3 같은 알림 재전송 | 운영자 재전송은 receiver 가 duplicate 로 받고 인벤토리·지급 기록 변화 없음. Pod 바깥 주소에서 부르면 404 |
+| D4 입력 검증 | 잘못된 사용자·상품·수량 400, 초당 상한 넘으면 429 |
+| D5 수신 API 중단 | 상점(결제사 역할)이 재시도: 중단 중 "전달 중", 다시 뜨면 접수·지급 |
+| D6 지표 | /metrics 값이 DB·요청 결과와 같음, DB 를 못 읽으면 lk_queue_scrape_ok 0 |
+
+일부러 고장 낸 판으로 확인: 운영자 기능의 127.0.0.1 제한을 빼면 D3 실패, DB 실패 때도 scrape_ok 1 을 내면 D6 실패.
+
+
+## 장애 조작 명령 판정 시험 (12/7 추가)
+
+실행: `bash tests/local/test_fault_sh.sh` (가짜 ssh·scp·kubectl, 클러스터 불필요). 결과: `tests/local/results/<시각>-fault/`
+
+`tests/demo/fault.sh` 의 각 명령이 바뀐 결과(Pod 0개, rollout 완료, NetworkPolicy 의 허용 대상)를 확인한 뒤에만 완료를 찍는지,
+명령이 실패하거나 적용이 반영되지 않으면 종료 코드 1 인지 본다 (F1~F11).
+확인 단계를 "성공으로 끝나게" 고친 판으로 돌리면 F2·F11 이 실패로 잡힌다.
