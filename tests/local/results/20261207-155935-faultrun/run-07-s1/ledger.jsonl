@@ -1,0 +1,3 @@
+{"event_id": "shop_d5fdba7a9f8e41ac96f2", "game_id": "game-a", "user_id": "s1_local", "item_id": "gem_box", "qty": 1, "acked": true, "fatal": false, "attempts": 1, "last_error": null, "created_at": 1796626813.313, "acked_at": 1796626813.317}
+{"event_id": "shop_4fe7c2bbe53b4d14b8ee", "game_id": "game-a", "user_id": "s1_local", "item_id": "potion_hp", "qty": 2, "acked": true, "fatal": false, "attempts": 1, "last_error": null, "created_at": 1796626813.328, "acked_at": 1796626813.332}
+{"event_id": "shop_d1fb906461564628b747", "game_id": "game-a", "user_id": "s1_local", "item_id": "green_cloak", "qty": 1, "acked": true, "fatal": false, "attempts": 1, "last_error": null, "created_at": 1796626813.343, "acked_at": 1796626813.347}

@@ -1,0 +1,104 @@
+{
+  "mode": "bulk",
+  "fault": "net",
+  "n": 80,
+  "rate": 20.0,
+  "fault_after": 0.0,
+  "hold": 6.0,
+  "send_timeout": 244.0,
+  "pre": {
+    "queue": {
+      "counts": {
+        "pending": 0,
+        "in_flight": 0,
+        "delivered": 83,
+        "dead": 0
+      },
+      "oldest_waiting_seconds": 0.0
+    },
+    "item_ready": 2,
+    "retry_total": 269.0
+  },
+  "fault_output": "local net-cut ok\n",
+  "t_fault": 1796626802.633174,
+  "q_fault": {
+    "counts": {
+      "pending": 0,
+      "in_flight": 0,
+      "delivered": 83,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 0.0
+  },
+  "t_send_start": 1796626802.6501255,
+  "t_send_end": 1796626808.6896186,
+  "send": {
+    "prefix": "fbn1207155952",
+    "sent_events": 80,
+    "acked": 80,
+    "not_acked": 0,
+    "requests": 80,
+    "send_seconds": 3.97,
+    "rate": 20.0,
+    "started_at": 1796626802.861,
+    "ended_at": 1796626806.83,
+    "latency_p95_ms": 6.4
+  },
+  "q_pre": {
+    "counts": {
+      "pending": 68,
+      "in_flight": 12,
+      "delivered": 83,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 7.810185
+  },
+  "retry_pre": 301.0,
+  "ready_pre": 2,
+  "recover_output": "local net-restore ok\n",
+  "t_recover": 1796626810.7465243,
+  "t_drained": 1796626812.7851524,
+  "drained": true,
+  "q_end": {
+    "counts": {
+      "pending": 0,
+      "in_flight": 0,
+      "delivered": 163,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 0.0
+  },
+  "reconcile_rc": 0,
+  "reconcile": {
+    "ledger_events": 80,
+    "acked_by_receiver": 80,
+    "not_acked": 0,
+    "stored_events": 80,
+    "acked_but_missing_in_events": [],
+    "event_field_mismatch": [],
+    "delivered": 80,
+    "not_delivered": [],
+    "granted": 80,
+    "acked_but_not_granted": [],
+    "grant_field_mismatch": [],
+    "status_counts": {
+      "delivered": 80
+    },
+    "max_attempts": 3,
+    "events_with_retries": 37,
+    "inventory_mismatch": [],
+    "ok": true,
+    "expectation": {
+      "target": 80,
+      "counts": {
+        "ledger_events": 80,
+        "acked_by_receiver": 80,
+        "stored_events": 80,
+        "delivered": 80,
+        "granted": 80
+      },
+      "mismatch": {},
+      "ok": true
+    }
+  }
+}

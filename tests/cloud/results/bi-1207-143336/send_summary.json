@@ -1,0 +1,12 @@
+{
+  "prefix": "fbi1207143336",
+  "sent_events": 300,
+  "acked": 300,
+  "not_acked": 0,
+  "requests": 300,
+  "send_seconds": 29.94,
+  "rate": 10.0,
+  "started_at": 1796621623.734,
+  "ended_at": 1796621653.674,
+  "latency_p95_ms": 32.5
+}

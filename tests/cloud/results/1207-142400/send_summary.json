@@ -1,0 +1,1 @@
+{"prefix": "r1207142400", "sent_events": 100, "acked": 100, "not_acked": 0, "requests": 100, "send_seconds": 0.44, "rate": 0.0, "started_at": 1796621046.505, "ended_at": 1796621046.948, "latency_p95_ms": 94.8}

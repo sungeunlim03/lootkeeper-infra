@@ -16,6 +16,7 @@ net-cut 은 dispatcher → item-server 사이 중계기가 "연결은 받되 전
 | R10 발송 시간 초과 | 발송이 끝나지 않으면 제한 시간에 발송을 끄고(꺼짐 확인) 복구한 뒤 실패로 끝남 |
 | R11 발송 도중 Ctrl-C | 이번 발송이 실제로 멈추고(그 뒤 새 접수 0) 지급 서버가 복구됨 |
 | R12 준비가 오래 걸림 | 발송 준비를 시험 시각 전에 끝내고, 장애 전 이번 시험분 정상 지급을 본 뒤에야 장애를 넣음 |
+| R13 ssh 만 끊김 | 로컬 ssh 는 종료 코드 255 로 끝났지만 원격 발송은 계속 도는 경우 → 바로 오류 처리, 이번 접두어의 원격 발송 정리 확인, 복구 |
 
 실행: python3 tests/local/test_faultrun.py   (root, PostgreSQL 16 은 postgres 사용자로 띄움)
 결과: tests/local/results/<시각>-faultrun/report.md
@@ -603,6 +604,48 @@ def r12():
            {"rc": rc, "timeline": tl, "delivered_before_fault": before, "checks": checks})
 
 
+def r13():
+    class SshDropOps(LocalOps):
+        """클라우드에서 ssh 연결만 끊긴 경우: 로컬 ssh(handle)는 255 로 끝나지만 원격(k6)의 발송은 계속 돈다."""
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self.remote = {}
+        def send_start(self, run_id, n, rate, prefix):
+            real = self._popen(run_id, n, rate, prefix)          # 원격 발송 역할
+            SENDERS.append(real)
+            self.remote[prefix] = real
+            return subprocess.Popen([sys.executable, "-c", "import sys, time; time.sleep(5); sys.exit(255)"])
+        def send_stop(self, handle, prefix):                     # 클라우드의 pkill·pgrep 처럼 접두어로 원격 발송을 끈다
+            if handle.poll() is None:
+                handle.terminate()
+                handle.wait(10)
+            r = self.remote.get(prefix)
+            if r is not None and r.poll() is None:
+                r.terminate()
+                r.wait(10)
+            if r is not None and r.poll() is None:
+                raise faultrun.Abort("원격 발송이 멈추지 않음")
+    ops = SshDropOps(proxy)
+    out = OUT / "r13-ssh-drop"
+    t0 = time.time()
+    with redirect_stdout(io.StringIO()):
+        rc = faultrun.main(["bulk", "--fault", "item", "--count", "300", "--rate", "10", "--fault-after", "1",
+                            "--apply", "--out", str(out)], ops=ops)
+    took = time.time() - t0
+    remote_alive = any(r.poll() is None for r in ops.remote.values())
+    q1 = LocalOps(proxy).queue()
+    time.sleep(3)
+    q2 = LocalOps(proxy).queue()
+    tl = (out / "timeline.tsv").read_text()
+    ok = (rc == 2 and took < 40 and not remote_alive and ops.item_ready() == 2
+          and faultrun.total(q1) == faultrun.total(q2) and "발송 중지 확인" in tl and "자동 복구 명령 성공" in tl)
+    drain_all()
+    record("R13 ssh 만 끊김 → 원격 발송 정리", "ssh 255 종료 즉시 오류, 이번 접두어 원격 발송 중지(그 뒤 3초간 새 저장 0), 복구", ok,
+           {"rc": rc, "seconds": round(took, 1), "remote_alive_after": remote_alive,
+            "stored_after_stop_3s": faultrun.total(q2) - faultrun.total(q1), "item_ready_after": ops.item_ready(),
+            "timeline": tl.splitlines()})
+
+
 def write_report():
     (OUT / "report.json").write_text(json.dumps(results, ensure_ascii=False, indent=2, default=str))
     lines = [f"# 장애 시험 진행기·발송 기록 로컬 시험 ({datetime.now().isoformat(timespec='seconds')})", "",
@@ -631,7 +674,7 @@ def main():
             start(n)
         start("shop", host="0.0.0.0")
         ob = os1 = onet = None
-        for fn in (r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12):
+        for fn in (r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13):
             try:
                 if fn is r4:
                     ob = r4()

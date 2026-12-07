@@ -1,0 +1,53 @@
+{
+  "mode": "shop-reconcile",
+  "user": "chk1207a",
+  "expect": 1,
+  "ledger": [
+    {
+      "event_id": "shop_824dc0e3a44a4e27af4d",
+      "game_id": "game-a",
+      "user_id": "chk1207a",
+      "item_id": "green_cloak",
+      "qty": 1,
+      "acked": true,
+      "fatal": false,
+      "attempts": 1,
+      "last_error": null,
+      "created_at": 1796621500.133,
+      "acked_at": 1796621500.23
+    }
+  ],
+  "reconcile_rc": 0,
+  "reconcile": {
+    "ledger_events": 1,
+    "acked_by_receiver": 1,
+    "not_acked": 0,
+    "stored_events": 1,
+    "acked_but_missing_in_events": [],
+    "event_field_mismatch": [],
+    "delivered": 1,
+    "not_delivered": [],
+    "granted": 1,
+    "acked_but_not_granted": [],
+    "grant_field_mismatch": [],
+    "status_counts": {
+      "delivered": 1
+    },
+    "max_attempts": 1,
+    "events_with_retries": 0,
+    "inventory_mismatch": [],
+    "ok": true,
+    "expectation": {
+      "target": 1,
+      "counts": {
+        "ledger_events": 1,
+        "acked_by_receiver": 1,
+        "stored_events": 1,
+        "delivered": 1,
+        "granted": 1
+      },
+      "mismatch": {},
+      "ok": true
+    }
+  }
+}

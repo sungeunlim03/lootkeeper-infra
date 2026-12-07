@@ -1,0 +1,184 @@
+{
+  "mode": "s1",
+  "user": "s1_local",
+  "expect": 3,
+  "hold": 6.0,
+  "pre": {
+    "queue": {
+      "counts": {
+        "pending": 0,
+        "in_flight": 0,
+        "delivered": 163,
+        "dead": 0
+      },
+      "oldest_waiting_seconds": 0.0
+    },
+    "inventory": {},
+    "ledger": [],
+    "item_ready": 2,
+    "retry_total": 309.0
+  },
+  "t_start": 1796626813.075039,
+  "fault_output": "local item-stop ok\n",
+  "t_fault": 1796626813.2892559,
+  "q_fault": {
+    "counts": {
+      "pending": 0,
+      "in_flight": 0,
+      "delivered": 163,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 0.0
+  },
+  "ledger": [
+    {
+      "event_id": "shop_d5fdba7a9f8e41ac96f2",
+      "game_id": "game-a",
+      "user_id": "s1_local",
+      "item_id": "gem_box",
+      "qty": 1,
+      "acked": true,
+      "fatal": false,
+      "attempts": 1,
+      "last_error": null,
+      "created_at": 1796626813.313,
+      "acked_at": 1796626813.317
+    },
+    {
+      "event_id": "shop_4fe7c2bbe53b4d14b8ee",
+      "game_id": "game-a",
+      "user_id": "s1_local",
+      "item_id": "potion_hp",
+      "qty": 2,
+      "acked": true,
+      "fatal": false,
+      "attempts": 1,
+      "last_error": null,
+      "created_at": 1796626813.328,
+      "acked_at": 1796626813.332
+    },
+    {
+      "event_id": "shop_d1fb906461564628b747",
+      "game_id": "game-a",
+      "user_id": "s1_local",
+      "item_id": "green_cloak",
+      "qty": 1,
+      "acked": true,
+      "fatal": false,
+      "attempts": 1,
+      "last_error": null,
+      "created_at": 1796626813.343,
+      "acked_at": 1796626813.347
+    }
+  ],
+  "status_during": {
+    "shop_d5fdba7a9f8e41ac96f2": {
+      "event_id": "shop_d5fdba7a9f8e41ac96f2",
+      "status": "pending",
+      "message": "결제 확인 · 지급 대기 중",
+      "attempts": 0,
+      "received_at": "2026-12-07T16:00:13.315237+09:00",
+      "delivered_at": null
+    },
+    "shop_4fe7c2bbe53b4d14b8ee": {
+      "event_id": "shop_4fe7c2bbe53b4d14b8ee",
+      "status": "pending",
+      "message": "결제 확인 · 지급 대기 중",
+      "attempts": 0,
+      "received_at": "2026-12-07T16:00:13.330482+09:00",
+      "delivered_at": null
+    },
+    "shop_d1fb906461564628b747": {
+      "event_id": "shop_d1fb906461564628b747",
+      "status": "pending",
+      "message": "결제 확인 · 지급 대기 중",
+      "attempts": 1,
+      "received_at": "2026-12-07T16:00:13.345289+09:00",
+      "delivered_at": null
+    }
+  },
+  "q_pre": {
+    "counts": {
+      "pending": 3,
+      "in_flight": 0,
+      "delivered": 163,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 6.198041
+  },
+  "retry_pre": 329.0,
+  "ready_pre": 0,
+  "recover_output": "local item-start ok\n",
+  "t_recover": 1796626819.988163,
+  "status_final": {
+    "shop_d5fdba7a9f8e41ac96f2": {
+      "event_id": "shop_d5fdba7a9f8e41ac96f2",
+      "status": "delivered",
+      "message": "지급 완료",
+      "attempts": 8,
+      "received_at": "2026-12-07T16:00:13.315237+09:00",
+      "delivered_at": "2026-12-07T16:00:21.325965+09:00"
+    },
+    "shop_4fe7c2bbe53b4d14b8ee": {
+      "event_id": "shop_4fe7c2bbe53b4d14b8ee",
+      "status": "delivered",
+      "message": "지급 완료",
+      "attempts": 8,
+      "received_at": "2026-12-07T16:00:13.330482+09:00",
+      "delivered_at": "2026-12-07T16:00:20.466621+09:00"
+    },
+    "shop_d1fb906461564628b747": {
+      "event_id": "shop_d1fb906461564628b747",
+      "status": "delivered",
+      "message": "지급 완료",
+      "attempts": 8,
+      "received_at": "2026-12-07T16:00:13.345289+09:00",
+      "delivered_at": "2026-12-07T16:00:20.876822+09:00"
+    }
+  },
+  "drained": true,
+  "t_drained": 1796626822.117058,
+  "q_end": {
+    "counts": {
+      "pending": 0,
+      "in_flight": 0,
+      "delivered": 166,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 0.0
+  },
+  "reconcile_rc": 0,
+  "reconcile": {
+    "ledger_events": 3,
+    "acked_by_receiver": 3,
+    "not_acked": 0,
+    "stored_events": 3,
+    "acked_but_missing_in_events": [],
+    "event_field_mismatch": [],
+    "delivered": 3,
+    "not_delivered": [],
+    "granted": 3,
+    "acked_but_not_granted": [],
+    "grant_field_mismatch": [],
+    "status_counts": {
+      "delivered": 3
+    },
+    "max_attempts": 8,
+    "events_with_retries": 3,
+    "inventory_mismatch": [],
+    "ok": true,
+    "expectation": {
+      "target": 3,
+      "counts": {
+        "ledger_events": 3,
+        "acked_by_receiver": 3,
+        "stored_events": 3,
+        "delivered": 3,
+        "granted": 3
+      },
+      "mismatch": {},
+      "ok": true
+    }
+  },
+  "t_end": 1796626822.289516
+}

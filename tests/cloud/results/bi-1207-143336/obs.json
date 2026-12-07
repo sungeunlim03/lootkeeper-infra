@@ -1,0 +1,104 @@
+{
+  "mode": "bulk",
+  "fault": "item",
+  "n": 300,
+  "rate": 10.0,
+  "fault_after": 8.0,
+  "hold": 60.0,
+  "send_timeout": 270.0,
+  "pre": {
+    "queue": {
+      "counts": {
+        "pending": 0,
+        "in_flight": 0,
+        "delivered": 902,
+        "dead": 0
+      },
+      "oldest_waiting_seconds": 0.0
+    },
+    "item_ready": 2,
+    "retry_total": 0.0
+  },
+  "t_send_start": 1796621623.120554,
+  "fault_output": "[05:33:54Z / 14:33:54 KST] item-server 중단 확인 (replicas 0, Pod 0개)\n",
+  "t_fault": 1796621634.167798,
+  "q_fault": {
+    "counts": {
+      "pending": 7,
+      "in_flight": 15,
+      "delivered": 986,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 2.127738
+  },
+  "t_send_end": 1796621654.800805,
+  "send": {
+    "prefix": "fbi1207143336",
+    "sent_events": 300,
+    "acked": 300,
+    "not_acked": 0,
+    "requests": 300,
+    "send_seconds": 29.94,
+    "rate": 10.0,
+    "started_at": 1796621623.734,
+    "ended_at": 1796621653.674,
+    "latency_p95_ms": 32.5
+  },
+  "q_pre": {
+    "counts": {
+      "pending": 195,
+      "in_flight": 21,
+      "delivered": 986,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 64.932815
+  },
+  "retry_pre": 255.0,
+  "ready_pre": 0,
+  "recover_output": "[05:34:58Z / 14:34:58 KST] item-server 복구 시작 (replicas 2)\nWaiting for deployment \"item-server\" rollout to finish: 0 of 2 updated replicas are available...\nWaiting for deployment \"item-server\" rollout to finish: 1 of 2 updated replicas are available...\ndeployment \"item-server\" successfully rolled out\n[05:35:06Z / 14:35:06 KST] item-server Ready 확인\n",
+  "t_recover": 1796621706.868055,
+  "t_drained": 1796621711.067481,
+  "drained": true,
+  "q_end": {
+    "counts": {
+      "pending": 0,
+      "in_flight": 0,
+      "delivered": 1202,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 0.0
+  },
+  "reconcile_rc": 0,
+  "reconcile": {
+    "ledger_events": 300,
+    "acked_by_receiver": 300,
+    "not_acked": 0,
+    "stored_events": 300,
+    "acked_but_missing_in_events": [],
+    "event_field_mismatch": [],
+    "delivered": 300,
+    "not_delivered": [],
+    "granted": 300,
+    "acked_but_not_granted": [],
+    "grant_field_mismatch": [],
+    "status_counts": {
+      "delivered": 300
+    },
+    "max_attempts": 5,
+    "events_with_retries": 212,
+    "inventory_mismatch": [],
+    "ok": true,
+    "expectation": {
+      "target": 300,
+      "counts": {
+        "ledger_events": 300,
+        "acked_by_receiver": 300,
+        "stored_events": 300,
+        "delivered": 300,
+        "granted": 300
+      },
+      "mismatch": {},
+      "ok": true
+    }
+  }
+}

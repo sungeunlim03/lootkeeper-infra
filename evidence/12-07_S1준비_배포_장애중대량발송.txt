@@ -1,0 +1,64 @@
+# [실행 로그 요약본, IP 없음] 12/7 14:21~14:35 KST  새 이미지 배포 · 정상 흐름 회귀 · 상점 주문 대조 · 장애 중 대량 발송(item-stop)
+# 실행: 사용자 PC (VPN). 커밋 a8c74e9, 이미지 sha256:2f4811e1af7c1cb27736d6f99ddc3b0fee81676610a9b9817fdff9d0ef22cbb7
+# 요약본인 이유: kubectl diff 전체·rollout 대기 줄·ssh post-quantum 경고 줄을 빼고 판정에 쓴 줄만 남김. 결과 파일 원본은 tests/cloud/results/ 아래
+# 가림: 이 파일에는 IP 가 없음. 캡처의 맥 계정·컴퓨터 이름은 <USER>@<HOST>·<HOME> 으로 가림
+
+## 0. CI (GitHub Actions, 커밋 a8c74e9)
+image #6 성공 (43초) → 위 digest
+iac-check #9 성공 (15초)
+
+## 1. 배포 plan (bash k8s/deploy.sh plan = kubectl diff, 클러스터 변경 없음)
+apps.yaml: item-server·dispatcher·receiver·status-api 의 image 만 4c02d8f0… → 2f4811e1… (generation 은 서버가 올리는 값)
+shop.yaml: shop 의 image 만 같은 변경
+netpol.yaml: (차이 없음)
+→ 차이가 있는 파일 2개. env·자원·볼륨·보안 설정 변화 없음
+
+## 2. 배포
+pull-test: 워커 3대 중 3대 pull·실행 성공 (받은 이미지 = 위 digest)
+receiver·dispatcher·status-api·item-server·shop successfully rolled out
+networkpolicy item-server-ingress unchanged, 정책 적용 상태에서 item-server 2개 1/1 Running
+
+## 3. 정상 흐름 100건 회귀 (VIA=lb, tests/cloud/results/1207-142400)
+발송 100 / 2xx 100 / 저장 100 / 처리 완료 100 / 지급 100, 결제 ID별 불일치 0, 발송 시작부터 6초에 처리 완료 → 통과
+범위: lb https 경유, 장애 없음, 소량 (성능 수치 아님)
+
+## 4. 상점 주문 대조 (faultrun.py shop-reconcile, tests/cloud/results/shop-1207-143202)
+브라우저 lb https /shop/ 에서 사용자 chk1207a(처음 쓰는 ID)로 초록 망토 x1 구매 → 화면 "지급 완료", 가방 보유 1 (캡처 evidence/12-07_여행상점_주문대조_chk1207a.png)
+shop Pod 안 /admin/ledger 로 발송 기록 1건: shop_824dc0e3a44a4e27af4d acked=true
+대조 Job (lk-audit, 읽기 전용): ledger 1 / 접수 1 / 저장 1 / 지급 완료 1 / 지급 기록 1, 주문 ID별 필드·가방 수량 불일치 0 → 통과
+
+## 5. 장애 중 대량 발송: item-server 중단 (faultrun.py bulk --fault item --apply, tests/cloud/results/bi-1207-143336)
+조건: 모의 결제사(k6 VM) → lb https, 서로 다른 300건을 초당 10건 (29.9초), 발송 도중 item-server 중단 (replicas 0)
+타임라인 (사용자 PC 시계, KST)
+14:33:40 사전 확인: 대기 0, item-server Ready 2, 재시도 누계 0, 남은 발송 없음
+14:33:43 발송 준비 끝 → 발송 시작
+14:33:51 장애 전 정상 지급 확인: 이번 시험분 77건 → item-stop 명령
+14:33:54 item-stop 확인 (Pod 0개)
+14:34:14 발송 끝 (시험 전체 300건 모두 2xx)
+14:34:57 복구 직전: 대기 216건(가장 오래 기다린 건 64.9초), 재시도 누계 255, item-server Ready 0 → item-start 명령
+14:35:06 item-server Ready 확인
+14:35:08 지급 완료 +214 (대기 2)
+14:35:11 전부 지급 (대기 0) → 대조 Job
+
+판정 (모두 통과)
+- 시험 전체: 발송 300 / 2xx 접수 300. 그중 장애 확인 뒤에 저장된 것은 194건 (지급 서버가 멈춘 동안에도 접수는 됨)
+- 장애 전 이번 시험분 정상 지급 84건, 장애 확인 뒤 DB 저장 194건 증가 (발송 도중 장애)
+- 장애 확인 때 지급 완료 986 → 복구 직전 986 (장애 동안 지급 0건)
+- 복구 직전 대기 216건 = 미지급 계산 216건, 확인 필요(dead) 0 → 0
+- 재시도 지표(Prometheus, dispatcher 2개 합) 0 → 255
+- 복구 후 지급 완료 +300, 대기 0
+- 대조 Job: ledger 300 / 접수 300 / 저장 300 / 지급 완료 300 / 지급 기록 300, 주문 ID별 누락·중복·필드·인벤토리 불일치 0
+
+수치 (이번 1회, 소량)
+- 장애 지속(item-stop 확인 → item-start Ready 확인): 약 72.7초. item-stop 명령 → Pod 0개 약 3초, item-start 명령 → Ready 약 9초
+- 지급 서버 Ready 확인 후 약 4.2초(4.199초)에 전체 지급 완료를 관찰했다. 조회 간격은 2초다
+  (Ready 뒤 약 2.1초 조회에서 214건 지급·대기 2, 약 4.2초 조회에서 대기 0). 대기열 처리 완료 확인 시간이며 장애 전체 복구 시간과는 다른 값
+- 건수 맞춤: 장애 전 지급 84 + 복구 직전 대기 216 = 300. 장애 확인 때 대기 22 + 장애 뒤 저장 194 = 216
+- 접수 응답 p95 32.5 ms (초당 10건 발송 중 참고값, 성능 목표 검증이 아님)
+
+범위·해석
+- 전달 신뢰성 시험이다 (300건, 초당 10건). 성능 목표(출시 피크 50 RPS, 10분 장애 10,800건 소진)는 S2 부하 시험에서 따로 잰다
+- S1(지급 서버 장애) 안의 한 실험이다. 통신 차단(net-cut)은 같은 S1 의 다른 실험으로 따로 시험한다
+- 단일 실행 결과이며 반복 실행 분포는 아직 없다
+- 결과 폴더의 report.md 는 실행 당시 판으로 자동 생성돼 첫 확인 이름이 "(장애 중에도 접수는 됨)"이고 시간이 정수로 반올림돼 있다.
+  위 값은 같은 폴더 obs.json·polls.tsv 에서 다시 계산한 값이다 (진행기는 이후 판에서 이름·소수 한 자리로 고침)

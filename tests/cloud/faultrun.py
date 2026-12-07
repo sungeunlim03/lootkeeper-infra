@@ -398,6 +398,9 @@ def run_bulk(ops, rec, fault, n, rate, fault_after, hold, drain_limit, run_id, q
         send_done = None
         while send_done is None or time.time() - t_fault < hold:
             if send_done is None and handle.poll() is not None:
+                if handle.returncode != 0:
+                    # ssh 연결 끊김(255) 등: 원격 발송이 남았을 수 있으니 기다리지 않고 오류로 → 아래에서 정리·복구
+                    raise Abort(f"발송 연결이 종료 코드 {handle.returncode} 로 끝남")
                 send_done = rec.mark("발송 끝 (모의 결제사 종료)")
             if send_done is None and time.time() - obs["t_send_start"] > send_timeout:
                 raise Abort(f"발송이 {send_timeout:g}초 안에 끝나지 않음")
@@ -423,7 +426,9 @@ def run_bulk(ops, rec, fault, n, rate, fault_after, hold, drain_limit, run_id, q
         obs["q_end"] = q_end
         rec.save("status_after.json", q_end)
     except BaseException:
-        if handle is not None and handle.poll() is None:
+        # 발송을 시작한 적이 있으면 로컬 ssh 가 이미 끝났어도 원격 발송이 남아 있을 수 있다(연결만 끊긴 경우).
+        # 그래서 로컬 상태와 관계없이 이번 실행의 접두어로 원격에서 확인·정리한다
+        if handle is not None:
             safe_stop_sender(ops, rec, handle, prefix)
         if active:
             safe_recover(ops, rec, start_cmd)
@@ -446,7 +451,7 @@ def judge_bulk(o):
     exp = rec.get("expectation", {})
     stored_after_fault = total(o["q_pre"]) - total(o["q_fault"])
     checks = [
-        ("발송 N건 모두 2xx 접수 (장애 중에도 접수는 됨)",
+        ("발송 N건 모두 2xx 접수 (시험 전체)",
          s.get("sent_events") == n and s.get("acked") == n, f"발송 {s.get('sent_events')} / 접수 {s.get('acked')} / 목표 {n}"),
     ]
     before_fault = o["q_fault"]["counts"]["delivered"] - d0
@@ -662,9 +667,12 @@ def write_report(rec, obs, ok, checks, title, scope):
         el = int(r["t"] - t0)
         lines.append(f"| {r['kst']} | +{el // 60:02d}:{el % 60:02d} | {r['what']} |")
     if obs.get("t_fault") and obs.get("t_recover"):
-        lines += ["", f"- 장애 지속(장애 확인 → 복구 확인): {obs['t_recover'] - obs['t_fault']:.0f}초"]
+        lines += ["", f"- 장애 지속(장애 확인 → 복구 확인): 약 {obs['t_recover'] - obs['t_fault']:.1f}초"]
     if obs.get("t_recover") and obs.get("t_drained") and obs.get("drained"):
-        lines.append(f"- 복구 확인 → 전부 지급 확인: {obs['t_drained'] - obs['t_recover']:.0f}초 (조회 간격 2초)")
+        lines.append(f"- 복구 확인 → 전부 지급 확인: 약 {obs['t_drained'] - obs['t_recover']:.1f}초 "
+                     "(조회 간격 2초라 실제 완료는 확인 시각 이전일 수 있음. 장애 전체 복구 시간과는 다른 값)")
+    if obs.get("mode") == "bulk" and obs.get("q_fault") and obs.get("q_pre"):
+        lines.append(f"- 시험 전체 접수 {obs['send'].get('acked')}건 중 장애 확인 뒤 저장 {total(obs['q_pre']) - total(obs['q_fault'])}건")
     if rec.polls:
         lines.append(f"- 관찰한 최대 대기: {max(p['waiting'] for p in rec.polls)}건")
     if obs.get("mode") == "s1":
@@ -692,7 +700,8 @@ PLAN = {
   4. 장애 확인 뒤 최소 {hold}초 유지하며 2초마다 대기열 기록. 발송이 끝날 때까지는 계속 유지
   5. 복구 직전: 대기열·재시도 지표(Prometheus)·item-server Ready 기록 → fault.sh {start}
   6. 전부 지급(대기 0)까지 최대 {drain}초 기다림 → 대조 Job(lk-audit, 목표 {n}건)
-  7. 판정: 접수 {n}/{n}, 장애 동안 지급 완료 수 멈춤, 대기열 = 미지급분, 재시도 증가, 복구 후 전부 지급, 대조 불일치 0
+  7. 판정: 접수 {n}/{n}, (발송 도중) 장애 전 정상 지급 ≥1·장애 뒤 추가 접수 ≥1 / (장애 먼저) 장애 전 지급 0·저장 = N,
+     장애 동안 지급 완료 수 멈춤, 대기열 = 미지급분, 재시도 증가, 복구 후 전부 지급, 대조 불일치 0
   클러스터 변경: {stop}·{start} (오류·중단·발송 시간 초과 시 이번 발송을 끄고 {start} 자동 실행), lk-audit 에 ConfigMap·Job (Job 은 1시간 뒤 삭제)
   예상 시간: 약 {mins}분""",
     "s1": """할 일 (--apply 일 때, 단계마다 Enter)
