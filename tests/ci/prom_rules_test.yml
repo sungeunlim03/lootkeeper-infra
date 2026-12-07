@@ -1,0 +1,78 @@
+# Prometheus 기록 규칙 단위 시험 (promtool test rules). tests/ci/check_prom_rules.sh 가 rules.yml 을 꺼내 같은 폴더에 두고 실행한다
+# 각 시험은 예전 규칙이면 실패하도록 만든 값이다 (괄호 안이 예전 규칙의 결과)
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  # Q1 대기 건수: status-api 2개가 다른 순간에 잰 값 (12/7 S1 상황). 상태별 최댓값을 더하던 예전 규칙은 4 → 3, 새 규칙은 3 → 2
+  - interval: 1m
+    input_series:
+      - {series: 'lk_queue_events{pod="status-a", status="pending"}',   values: '3 3 1 1'}
+      - {series: 'lk_queue_events{pod="status-a", status="in_flight"}', values: '0 0 1 1'}
+      - {series: 'lk_queue_events{pod="status-b", status="pending"}',   values: '2 2 2 2'}
+      - {series: 'lk_queue_events{pod="status-b", status="in_flight"}', values: '1 1 0 0'}
+      - {series: 'lk_queue_events{pod="status-a", status="delivered"}', values: '50 50 50 50'}
+      - {series: 'lk_queue_events{pod="status-b", status="delivered"}', values: '50 50 50 50'}
+    promql_expr_test:
+      - expr: lk:queue_waiting_total
+        eval_time: 1m
+        exp_samples: [{labels: 'lk:queue_waiting_total', value: 3}]
+      - expr: lk:queue_waiting_total
+        eval_time: 3m
+        exp_samples: [{labels: 'lk:queue_waiting_total', value: 2}]
+      # 상태별 값은 그대로 (그래프의 상태별 선)
+      - expr: lk:queue_waiting
+        eval_time: 1m
+        exp_samples:
+          - {labels: 'lk:queue_waiting{status="pending"}', value: 3}
+          - {labels: 'lk:queue_waiting{status="in_flight"}', value: 1}
+
+  # P1 지급 지연 p95: 최근 5분 지급 완료 30건 → 값이 있고 60~120초 구간 안 (값 비교는 소수 오차를 피하려고 범위로)
+  - interval: 1m
+    input_series:
+      - {series: 'lk_delivery_latency_seconds_bucket{pod="d-a", le="60"}',   values: '0x10'}
+      - {series: 'lk_delivery_latency_seconds_bucket{pod="d-a", le="120"}',  values: '0x4 30x5'}
+      - {series: 'lk_delivery_latency_seconds_bucket{pod="d-a", le="300"}',  values: '0x4 30x5'}
+      - {series: 'lk_delivery_latency_seconds_bucket{pod="d-a", le="+Inf"}', values: '0x4 30x5'}
+      - {series: 'lk_delivery_latency_seconds_count{pod="d-a"}',             values: '0x4 30x5'}
+    promql_expr_test:
+      - expr: count(lk:delivery_latency_p95_seconds > 60 < 120)
+        eval_time: 7m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: count(lk:delivery_samples_5m >= 20)
+        eval_time: 7m
+        exp_samples: [{labels: '{}', value: 1}]
+
+  # P2 지급 지연 p95: 최근 5분 지급 완료 3건 (12/7 S1 과 같은 수) → 값을 내지 않음 (예전 규칙은 같은 구간 보간값을 냄)
+  - interval: 1m
+    input_series:
+      - {series: 'lk_delivery_latency_seconds_bucket{pod="d-a", le="60"}',   values: '0x10'}
+      - {series: 'lk_delivery_latency_seconds_bucket{pod="d-a", le="120"}',  values: '0x4 3x5'}
+      - {series: 'lk_delivery_latency_seconds_bucket{pod="d-a", le="300"}',  values: '0x4 3x5'}
+      - {series: 'lk_delivery_latency_seconds_bucket{pod="d-a", le="+Inf"}', values: '0x4 3x5'}
+      - {series: 'lk_delivery_latency_seconds_count{pod="d-a"}',             values: '0x4 3x5'}
+    promql_expr_test:
+      - expr: lk:delivery_latency_p95_seconds
+        eval_time: 7m
+        exp_samples: []
+
+  # U1 item-server 응답 Pod 수: 2 → 1 → 0(둘 다 응답 없음) → 0(대상 자체가 사라짐). 다른 앱 Pod 는 세지 않음
+  #    (예전 "발견된 대상 수집 성공" 칸은 마지막 경우 분모도 줄어 정상처럼 보였음. or vector(0) 이 없으면 마지막 경우 값이 없음)
+  - interval: 1m
+    input_series:
+      - {series: 'up{job="lootkeeper-pods", app="item-server", pod="item-a"}', values: '1 1 0 stale'}
+      - {series: 'up{job="lootkeeper-pods", app="item-server", pod="item-b"}', values: '1 0 0 stale'}
+      - {series: 'up{job="lootkeeper-pods", app="dispatcher", pod="disp-a"}',  values: '1 1 1 1'}
+    promql_expr_test:
+      - expr: lk:item_server_up_pods
+        eval_time: 0m
+        exp_samples: [{labels: 'lk:item_server_up_pods', value: 2}]
+      - expr: lk:item_server_up_pods
+        eval_time: 1m
+        exp_samples: [{labels: 'lk:item_server_up_pods', value: 1}]
+      - expr: lk:item_server_up_pods
+        eval_time: 2m
+        exp_samples: [{labels: 'lk:item_server_up_pods', value: 0}]
+      - expr: lk:item_server_up_pods
+        eval_time: 3m
+        exp_samples: [{labels: 'lk:item_server_up_pods', value: 0}]

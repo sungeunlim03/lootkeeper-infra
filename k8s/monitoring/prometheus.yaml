@@ -4,6 +4,7 @@
 #   → CPU·메모리는 앱 프로세스가 내보내는 process_* 지표로 본다 (노드 전체 지표는 범위 밖)
 # - 저장소(StorageClass)가 없어 데이터는 emptyDir: Pod 가 다시 뜨면 사라진다 → 시험마다 결과를 파일로 따로 남긴다
 # - IMAGE_PROMETHEUS 는 deploy.sh 가 k8s/approved-images.txt 의 digest 고정 주소로 바꿔 넣는다
+# - 기록 규칙(rules.yml)은 CI 에서 promtool 단위 시험(tests/ci/prom_rules_test.yml)으로 확인한다
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -41,19 +42,33 @@ data:
     groups:
       - name: lootkeeper
         rules:
-          # status-api 가 2개라 같은 값이 두 번 나온다 → max 로 하나만
+          # 지급 대기 건수 (pending + in_flight)
+          # status-api 2개가 같은 DB 를 각자 다른 순간에 잰다. 상태별 최댓값을 따로 골라 더하면 두 Pod·두 순간의 값이 섞여
+          # 실제보다 커질 수 있다 (12/7 S1: DB 최대 3 인데 4 표시). → Pod 별로 먼저 더해 "한 Pod 가 본 전체"를 만들고 그중 큰 값
+          - record: lk:queue_waiting_total
+            expr: max(sum by (pod) (lk_queue_events{status=~"pending|in_flight"}))
+          # 상태별 선 그래프용. 상태마다 따로 볼 때만 쓰고 서로 더하지 않는다 (더하면 위의 섞임이 생김)
           - record: lk:queue_waiting
-            expr: max(lk_queue_events{status=~"pending|in_flight"}) by (status)
+            expr: max by (status) (lk_queue_events{status=~"pending|in_flight"})
           - record: lk:queue_oldest_waiting_seconds
             expr: max(lk_queue_oldest_waiting_seconds)
           - record: lk:delivered_per_second
             expr: sum(rate(lk_dispatch_attempts_total{result="delivered"}[1m]))
+          # 최근 5분 지급 완료 표본 수 (지연 히스토그램 기준)
+          - record: lk:delivery_samples_5m
+            expr: sum(increase(lk_delivery_latency_seconds_count[5m]))
+          # 지급 지연 p95: 최근 5분 표본이 20건 이상일 때만 값을 낸다. 표본이 적으면 구간 보간값이 실제와 크게 달라서
+          # (12/7 S1: 표본 3건 → 4.55분 표시, 실제 최대 155.6초). 값이 없으면 대시보드는 "표본 부족"으로 보여 준다
           - record: lk:delivery_latency_p95_seconds
-            expr: histogram_quantile(0.95, sum by (le) (rate(lk_delivery_latency_seconds_bucket[5m])))
+            expr: histogram_quantile(0.95, sum by (le) (rate(lk_delivery_latency_seconds_bucket[5m]))) and on() (sum(increase(lk_delivery_latency_seconds_count[5m])) >= 20)
           - record: lk:webhook_error_ratio
             expr: sum(rate(lk_webhook_requests_total{result="unavailable"}[1m])) / clamp_min(sum(rate(lk_webhook_requests_total[1m])), 1e-9)
           - record: lk:webhook_p95_seconds
             expr: histogram_quantile(0.95, sum by (le) (rate(lk_webhook_duration_seconds_bucket[5m])))
+          # item-server 중 지표에 응답하는 Pod 수. Pod 가 아예 없으면 대상 자체가 사라지므로 0 으로 채운다
+          # ("발견된 대상 수집 성공" 칸은 사라진 대상을 분모에서도 빼서 장애를 보여 주지 못함 → 기대 개수(2)와 비교하는 칸)
+          - record: lk:item_server_up_pods
+            expr: count(up{job="lootkeeper-pods", app="item-server"} == 1) or vector(0)
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -68,6 +83,9 @@ spec:
   template:
     metadata:
       labels: {app: prometheus}
+      # 이 파일의 해시 (deploy.sh 가 넣음). Prometheus 는 설정 파일을 다시 읽지 않으므로, 규칙이 바뀌면
+      # 해시가 바뀌어 Pod 가 새로 뜬다. 저장소가 emptyDir 라 그동안 모은 시계열은 사라진다
+      annotations: {lootkeeper/config-sha256: PROM_CONFIG_SHA}
     spec:
       serviceAccountName: prometheus
       securityContext:

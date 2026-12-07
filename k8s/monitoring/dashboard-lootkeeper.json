@@ -11,14 +11,14 @@
   "to": "now"
  },
  "schemaVersion": 39,
- "version": 1,
+ "version": 2,
  "editable": false,
  "panels": [
   {
    "id": 1,
    "type": "stat",
    "title": "지급 대기 건수",
-   "description": "pending + in_flight (LootKeeper DB 기준)",
+   "description": "pending + in_flight (LootKeeper DB 기준). status-api Pod 별로 먼저 더한 값 중 큰 값 (상태별 최댓값을 더하지 않음)",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -26,7 +26,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(lk:queue_waiting)",
+     "expr": "lk:queue_waiting_total",
      "legendFormat": "",
      "datasource": {
       "type": "prometheus",
@@ -167,7 +167,7 @@
    "gridPos": {
     "x": 8,
     "y": 0,
-    "w": 4,
+    "w": 3,
     "h": 4
    },
    "fieldConfig": {
@@ -211,9 +211,9 @@
     }
    ],
    "gridPos": {
-    "x": 12,
+    "x": 11,
     "y": 0,
-    "w": 4,
+    "w": 3,
     "h": 4
    },
    "fieldConfig": {
@@ -255,7 +255,7 @@
    "id": 5,
    "type": "stat",
    "title": "지급 지연 p95 (5분)",
-   "description": "결제 접수(received_at) → 지급 완료 기록",
+   "description": "결제 접수(received_at) → 지급 완료 기록. 최근 5분 지급 완료가 20건 이상일 때만 표시 (적으면 히스토그램 구간 보간값이 실제와 크게 다름). 지금 값만 보여 준다(마지막 값 유지 안 함)",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -268,11 +268,13 @@
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
-     }
+     },
+     "instant": true,
+     "range": false
     }
    ],
    "gridPos": {
-    "x": 16,
+    "x": 14,
     "y": 0,
     "w": 4,
     "h": 4
@@ -299,7 +301,8 @@
      },
      "color": {
       "mode": "thresholds"
-     }
+     },
+     "noValue": "표본 부족 (5분 20건 미만)"
     },
     "overrides": []
    },
@@ -312,15 +315,15 @@
      "values": false
     },
     "colorMode": "background",
-    "graphMode": "area",
+    "graphMode": "none",
     "textMode": "value"
    }
   },
   {
    "id": 6,
    "type": "stat",
-   "title": "수집 대상 정상",
-   "description": "지표를 읽어 온 Pod 수 / 전체 대상 Pod 수",
+   "title": "발견된 대상 수집 성공",
+   "description": "Prometheus 가 찾은 Pod 중 지표를 읽은 수 / 찾은 수. Pod 가 아예 없어지면 분모에서도 빠지므로 장애 판단에 쓰지 않는다 (item-server 는 옆 칸)",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -346,9 +349,9 @@
     }
    ],
    "gridPos": {
-    "x": 20,
+    "x": 18,
     "y": 0,
-    "w": 4,
+    "w": 3,
     "h": 4
    },
    "fieldConfig": {
@@ -372,10 +375,10 @@
    }
   },
   {
-   "id": 7,
-   "type": "timeseries",
-   "title": "지급 대기열 (상태별)",
-   "description": "장애 중 쌓이고 복구 후 줄어드는 모습",
+   "id": 17,
+   "type": "stat",
+   "title": "item-server 응답 Pod (기대 2)",
+   "description": "지표에 응답하는 item-server Pod 수. 기대 개수는 매니페스트의 replicas 2. 0 이면 게임 지급 서버 장애",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -383,6 +386,84 @@
    "targets": [
     {
      "refId": "A",
+     "expr": "lk:item_server_up_pods",
+     "legendFormat": "",
+     "instant": true,
+     "range": false,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "gridPos": {
+    "x": 21,
+    "y": 0,
+    "w": 3,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0,
+     "noValue": "값 없음",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 1
+       },
+       {
+        "color": "green",
+        "value": 2
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "background",
+    "graphMode": "none",
+    "textMode": "value"
+   }
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "지급 대기열 (전체·상태별)",
+   "description": "장애 중 쌓이고 복구 후 줄어드는 모습. 전체 = 윗줄 \"지급 대기 건수\"와 같은 값. 상태별 선은 쌓지 않는다 (상태별 값을 더하면 두 Pod·두 순간의 값이 섞여 전체보다 커질 수 있음)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "lk:queue_waiting_total",
+     "legendFormat": "전체",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
      "expr": "lk:queue_waiting",
      "legendFormat": "{{status}}",
      "datasource": {
@@ -406,7 +487,7 @@
       "showPoints": "never",
       "spanNulls": true,
       "stacking": {
-       "mode": "normal",
+       "mode": "none",
        "group": "A"
       }
      }
@@ -479,7 +560,7 @@
    "id": 9,
    "type": "timeseries",
    "title": "지급 지연 (접수 → 지급 완료)",
-   "description": "",
+   "description": "1분 구간 히스토그램 추정값. 표본이 몇 건뿐이면 구간(…60·120·300초) 안 보간이라 실제와 다를 수 있다 → 실제 시간은 DB 값으로 확인",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"

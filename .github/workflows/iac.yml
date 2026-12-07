@@ -7,6 +7,8 @@
 # - 잘못 통과 방지: 검사한 파일 종류·검사 항목 수가 0 이면 실패
 # - image 검사(tests/ci/check_images.py): YAML 을 파싱해 모든 컨테이너 image 가 앱 자리표시자(IMAGE_REF)이거나
 #   승인 목록(k8s/approved-images.txt, 이름:태그@sha256 고정)의 자리표시자인지 확인. 줄 단위 정규식은 흐름 표기를 놓쳐서 바꿈
+# - monitoring 검사(tests/ci/check_prom_rules.sh): 대시보드가 쓰는 규칙 이름·패널 배치 확인, promtool 로 기록 규칙 문법 검사와
+#   단위 시험(tests/ci/prom_rules_test.yml). promtool 은 클러스터와 같은 Prometheus 이미지(승인 목록의 digest 고정 주소)로 실행
 # 공급망 보호
 # - 외부 action 은 커밋 SHA 로 고정 (태그는 다시 가리킬 수 있음: 2026-03 trivy-action 태그 변조 사건)
 # - tflint·trivy 바이너리는 버전 고정 + SHA-256 고정값으로 확인한 뒤에만 실행
@@ -22,6 +24,9 @@ on:
       - ".trivyignore.yaml"
       - ".github/workflows/iac.yml"
       - "tests/ci/check_images.py"
+      - "tests/ci/check_monitoring.py"
+      - "tests/ci/check_prom_rules.sh"
+      - "tests/ci/prom_rules_test.yml"
   pull_request:
     paths:
       - "terraform/**"
@@ -30,6 +35,9 @@ on:
       - ".trivyignore.yaml"
       - ".github/workflows/iac.yml"
       - "tests/ci/check_images.py"
+      - "tests/ci/check_monitoring.py"
+      - "tests/ci/check_prom_rules.sh"
+      - "tests/ci/prom_rules_test.yml"
   workflow_dispatch:
 
 permissions:
@@ -139,3 +147,15 @@ jobs:
           "$RUNNER_TEMP/bin/trivy" config --skip-check-update --skip-version-check \
             --cache-dir "$RUNNER_TEMP/trivy-cache" $IGN \
             --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 .
+
+  monitoring:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 모니터링 검사 (대시보드 규칙 참조·배치, promtool 규칙 문법·단위 시험)
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --user --quiet "pyyaml==6.0.3"
+          bash tests/ci/check_prom_rules.sh

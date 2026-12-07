@@ -151,3 +151,14 @@ net-cut 은 dispatcher → item-server 사이 중계기가 "연결은 받되 전
 ## deploy.sh plan 시험 (12/7 추가)
 `test_k8s_scripts.py` 에 K5~K7: `bash k8s/deploy.sh plan` 이 kubectl diff 만 부르고(apply 없음) 자리표시자를 실제 digest 로 바꾼 파일로 비교하는지,
 diff 오류(종료 코드 2 이상)를 실패로 끝내는지, IMAGE 형식이 틀리면 원격 호출 전에 멈추는지. 오류를 "차이 없음"으로 처리한 판은 K6 이 실패로 잡는다.
+- 12/7 저녁 추가: plan 이 모니터링 매니페스트 2개와 대시보드 ConfigMap 도 비교(K5 는 6개, Prometheus 이미지·설정 해시 자리표시자가 바뀐 파일), 대시보드 diff 오류(K8).
+  `deploy.sh rules` 의 기록 규칙 확인: 모두 ok(K9), err 하나면 다시 보지 않고 실패(K10), 계속 평가 전이면 정해진 횟수 뒤 실패(K11),
+  평가 전 → ok(K12), 저장소 규칙이 Prometheus 에 없음(K13), 빈 응답(K14)
+- 고장 낸 판(각각 잡힘): err 무시 → K10, 평가 전을 ok 로 → K11·K12, 이름 비교 제거 → K13, `|| true` → K10~K14, plan 에서 대시보드 빠짐 → K5·K8, 해시 치환 빠짐 → K5
+
+## 모니터링 검사 (CI, 12/7 저녁 추가)
+- `python3 tests/ci/check_monitoring.py .`: 대시보드가 쓰는 기록 규칙 이름이 모두 있는지, 패널 id·배치 겹침. 로컬 실행 가능 (PyYAML 필요)
+  고장 낸 판: 없는 규칙 이름 → 실패, 패널 겹침 → 실패
+- `bash tests/ci/check_prom_rules.sh`: 위 검사 + promtool 규칙 문법 검사·단위 시험(`tests/ci/prom_rules_test.yml`). promtool 은 승인 목록의
+  Prometheus 이미지를 docker 로 실행 (이미 설치한 promtool 은 `PROMTOOL=promtool`). 가짜 promtool 로 실패 전달(시험 실패·규칙 0개)만 로컬 확인
+- CI 가 예전 규칙을 실제로 잡는지는 `bash tests/ci/ci-mutation.sh m7-prom-queue m8-prom-p95 m9-prom-itemup m10-dash-ref` 로 확인

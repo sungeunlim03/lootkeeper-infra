@@ -9,13 +9,25 @@
 | K4 워커 3대 중 1대 pull 실패 | 실패 |
 
 k8s/deploy.sh plan (가짜 ssh·scp·kubectl): 클러스터를 바꾸지 않고 kubectl diff 만 부르는지, diff 오류를 숨기지 않는지
-| K5 차이 있음 | 종료 0, diff 만 호출(apply 없음), 이미지 자리표시자가 실제 digest 로 바뀐 파일로 비교 |
+| K5 차이 있음 | 종료 0, diff·dry-run 만 호출(apply 없음), 앱·모니터링 파일 5개 + 대시보드 ConfigMap 비교, 자리표시자(IMAGE_REF·IMAGE_PROMETHEUS·PROM_CONFIG_SHA)가 실제 값으로 바뀐 파일로 비교 |
 | K6 kubectl diff 오류 | 종료 코드 0 이 아님 |
 | K7 IMAGE 형식 오류 | 원격 호출 전에 중단 |
+| K8 대시보드 ConfigMap diff 오류 | 종료 코드 0 이 아님 |
+
+deploy.sh rules (Prometheus 기록 규칙 확인, 가짜 ssh·kubectl·sleep, 규칙 응답은 저장소 규칙 이름으로 만든다)
+| 경우 | 기대 |
+| K9 모두 ok | 종료 0, 지금 값 출력 |
+| K10 규칙 하나가 err | 다시 보지 않고 바로 실패 |
+| K11 계속 평가 전(unknown) | 정해진 횟수 뒤 실패 |
+| K12 처음 평가 전 → 다음 확인에서 ok | 종료 0 (2번째 확인) |
+| K13 저장소 규칙 하나가 Prometheus 에 없음 | 실패 |
+| K14 응답을 읽지 못함(빈 응답) | 실패 |
 
 실행: python3 -u tests/local/test_k8s_scripts.py
 """
+import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -62,14 +74,27 @@ PLAN_FAKE_KUBECTL = r'''#!/usr/bin/env bash
 echo "$*" >> "$FAKE_LOG"
 case "$*" in
   "diff -f "*) a="$*"; f="${a#diff -f }"; cp "$f" "$HOME/seen-$(basename "$f")"
-     case "$f" in *apps.yaml) echo "-  image: old"; echo "+  image: new"; exit "${FAKE_APPS_RC:-1}" ;; *) exit 0 ;; esac ;;
+     case "$f" in
+       *plan-apps.yaml) echo "-  image: old"; echo "+  image: new"; exit "${FAKE_APPS_RC:-1}" ;;
+       *plan-grafana-dashboards.yaml) exit "${FAKE_DASH_RC:-0}" ;;
+       *) exit 0 ;;
+     esac ;;
+  "-n monitoring create configmap grafana-dashboards --from-file=lootkeeper.json="*" --dry-run=client -o yaml")
+     a="$*"; f="${a#*lootkeeper.json=}"; f="${f%% *}"; echo "kind: ConfigMap"; echo "data: {lootkeeper.json: $(wc -c < "$f")}" ;;
+  "-n monitoring exec deploy/prometheus -- wget -qO- http://localhost:9090/api/v1/rules")
+     n=$(cat "$HOME/rules-n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$HOME/rules-n"
+     set -- $FAKE_RULES; shift $(( n > $# ? $# - 1 : n - 1 )); cat "$1" ;;
+  "-n monitoring exec deploy/prometheus -- sh -c "*)
+     for q in lk:queue_waiting_total lk:item_server_up_pods; do
+       printf '%s {"status":"success","data":{"result":[{"metric":{},"value":[1,"2"]}]}}\n' "$q"; done ;;
   *) echo "unexpected $*" >&2; exit 3 ;;
 esac
 '''
+FAKE_SLEEP = "#!/usr/bin/env bash\nexit 0\n"
 IMG = "ghcr.io/x/lootkeeper@sha256:" + "a" * 64
 
 
-def run_plan(image=IMG, apps_rc="1"):
+def run_plan(image=IMG, apps_rc="1", dash_rc="0"):
     with tempfile.TemporaryDirectory() as d:
         for name, body in (("ssh", PLAN_FAKE_SSH), ("scp", PLAN_FAKE_SCP), ("kubectl", PLAN_FAKE_KUBECTL)):
             f = Path(d) / name
@@ -79,11 +104,44 @@ def run_plan(image=IMG, apps_rc="1"):
         home.mkdir()
         log = Path(d) / "calls.log"
         env = {**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "HOME": str(home), "CTRL": "fake", "IMAGE": image,
-               "FAKE_LOG": str(log), "FAKE_APPS_RC": apps_rc}
+               "FAKE_LOG": str(log), "FAKE_APPS_RC": apps_rc, "FAKE_DASH_RC": dash_rc}
         r = subprocess.run(["bash", str(ROOT / "k8s" / "deploy.sh"), "plan"], env=env, capture_output=True, text=True,
                            timeout=30)
-        seen = (home / "seen-plan-apps.yaml").read_text() if (home / "seen-plan-apps.yaml").exists() else ""
+        seen = {f.name[5:]: f.read_text() for f in home.glob("seen-*")}
         return r.returncode, r.stdout + r.stderr, log.read_text() if log.exists() else "", seen
+
+
+RECORDS = re.findall(r"^\s*- record: (\S+)\s*$", (ROOT / "k8s" / "monitoring" / "prometheus.yaml").read_text(encoding="utf-8"),
+                     re.M)
+
+
+def rules_json(health=None, drop=()):
+    health = health or {}
+    rules = [{"name": n, "type": "recording", "health": health.get(n, "ok"),
+              "lastError": "parse error" if health.get(n) == "err" else ""} for n in RECORDS if n not in drop]
+    return json.dumps({"status": "success", "data": {"groups": [{"name": "lootkeeper", "rules": rules}]}})
+
+
+def run_rules(responses, tries="3"):
+    """responses: 차례로 돌려줄 규칙 응답(문자열) 목록. 마지막 것은 그 뒤로도 계속 돌려준다"""
+    with tempfile.TemporaryDirectory() as d:
+        for name, body in (("ssh", PLAN_FAKE_SSH), ("kubectl", PLAN_FAKE_KUBECTL), ("sleep", FAKE_SLEEP)):
+            f = Path(d) / name
+            f.write_text(body)
+            f.chmod(0o755)
+        home = Path(d) / "home"
+        home.mkdir()
+        files = []
+        for i, body in enumerate(responses):
+            f = Path(d) / f"rules-{i}.json"
+            f.write_text(body)
+            files.append(str(f))
+        log = Path(d) / "calls.log"
+        env = {**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "HOME": str(home), "CTRL": "fake",
+               "FAKE_LOG": str(log), "FAKE_RULES": " ".join(files), "LK_RULE_TRIES": tries}
+        r = subprocess.run(["bash", str(ROOT / "k8s" / "deploy.sh"), "rules"], env=env, capture_output=True, text=True,
+                           timeout=30)
+        return r.returncode, r.stdout + r.stderr
 
 
 def main():
@@ -102,13 +160,35 @@ def main():
     rc, out, _ = run("lk-node-a lk-node-b lk-node-c", fail="lk-node-b")
     check("K4 3대 중 1대 실패", rc == 1 and "3대 중 2대만" in out, f"종료 코드 {rc}, {out.strip().splitlines()[-1]}")
     rc, out, calls, seen = run_plan()
-    only_diff = calls and all(c.startswith("diff -f ") for c in calls.strip().splitlines())
-    check("K5 plan 차이 있음", rc == 0 and only_diff and calls.count("diff -f") == 3 and IMG in seen
-          and "IMAGE_REF" not in seen and "차이가 있는 파일 1개" in out, f"종료 코드 {rc}, 호출 {calls.count('diff -f')}회")
+    only_read = calls and all(c.startswith("diff -f ") or "--dry-run=client" in c for c in calls.strip().splitlines())
+    prom = seen.get("plan-prometheus.yaml", "")
+    sha = re.search(r"lootkeeper/config-sha256: ([0-9a-f]{64})", prom)
+    check("K5 plan 차이 있음", rc == 0 and only_read and calls.count("diff -f") == 6 and IMG in seen.get("plan-apps.yaml", "")
+          and "IMAGE_REF" not in seen.get("plan-apps.yaml", "x") and "IMAGE_PROMETHEUS" not in prom
+          and "PROM_CONFIG_SHA" not in prom and sha is not None and "@sha256:" in prom
+          and "plan-grafana-dashboards.yaml" in seen and "차이가 있는 파일 1개" in out,
+          f"종료 코드 {rc}, diff {calls.count('diff -f')}회, 비교한 파일 {sorted(seen)}")
     rc, out, calls, _ = run_plan(apps_rc="2")
     check("K6 plan diff 오류", rc != 0 and "kubectl diff 실패" in out, f"종료 코드 {rc}")
     rc, out, calls, _ = run_plan(image="ghcr.io/x/lootkeeper:latest")
     check("K7 plan IMAGE 형식 오류", rc == 1 and not calls and "digest" in out, f"종료 코드 {rc}")
+    rc, out, calls, _ = run_plan(dash_rc="2")
+    check("K8 plan 대시보드 diff 오류", rc != 0 and "kubectl diff 실패: grafana-dashboards" in out, f"종료 코드 {rc}")
+
+    first = RECORDS[0]
+    rc, out = run_rules([rules_json()])
+    check("K9 규칙 모두 ok", rc == 0 and "1번째 확인: 모두 ok" in out and "lk:item_server_up_pods" in out and len(RECORDS) >= 5,
+          f"종료 코드 {rc}, 규칙 {len(RECORDS)}개")
+    rc, out = run_rules([rules_json({first: "err"})])
+    check("K10 규칙 하나 err (다시 보지 않고 바로 실패)", rc == 1 and "오류: parse error" in out and "다시" not in out, f"종료 코드 {rc}")
+    rc, out = run_rules([rules_json({first: "unknown"})], tries="3")
+    check("K11 계속 평가 전", rc == 1 and "3번 확인하는 동안 평가되지 않음" in out, f"종료 코드 {rc}")
+    rc, out = run_rules([rules_json({first: "unknown"}), rules_json()])
+    check("K12 평가 전 → ok", rc == 0 and "2번째 확인: 모두 ok" in out, f"종료 코드 {rc}")
+    rc, out = run_rules([rules_json(drop=(RECORDS[-1],))])
+    check("K13 규칙 하나 없음", rc == 1 and "저장소와 다름" in out and RECORDS[-1] in out, f"종료 코드 {rc}")
+    rc, out = run_rules([""])
+    check("K14 빈 응답", rc == 1 and "규칙 응답을 읽지 못함" in out, f"종료 코드 {rc}")
     print(f"\n결과: {sum(results)}/{len(results)} 통과")
     raise SystemExit(0 if all(results) else 1)
 

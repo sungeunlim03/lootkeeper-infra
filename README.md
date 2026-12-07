@@ -82,12 +82,12 @@
 | 15 | `bash k8s/deploy.sh apps` | 앱 배포 (각 Pod 의 `/metrics` 포함) |
 | 16 | `bash k8s/deploy.sh shop` | 시연 상점(모의 결제사)과 item-server 접근 제한(NetworkPolicy) |
 | 17 | `bash k8s/deploy.sh resolve-images` | Prometheus·Grafana 이미지를 워커가 받아 digest 확인 → `k8s/approved-images.txt` 에 기록 (처음 한 번, 버전 바꿀 때) |
-| 18 | `bash k8s/deploy.sh monitoring` | Prometheus·Grafana (승인한 digest 고정 이미지) |
+| 18 | `bash k8s/deploy.sh monitoring` | Prometheus·Grafana (승인한 digest 고정 이미지). 끝에 기록 규칙 확인 (`bash k8s/deploy.sh rules` 로 따로도 가능) |
 | 19 | `bash config/lb/setup-lb.sh <LB> "<워커 3대>" --apply` | lb 에 `/shop/`·`/grafana/` 경로 추가 (10과 같은 스크립트, 16·18 뒤에 다시 실행) |
 | 20 | `VIA=lb bash tests/cloud/e2e_roundtrip.sh 100` | 정상 흐름 100건 대조 (https, 시험용 CA 로 검증) |
 
-- 15·16 을 다시 실행할 때(이미지 교체 등)는 먼저 `bash k8s/deploy.sh plan` 으로 바뀔 내용(kubectl diff)을 확인한다
+- 15·16·18 을 다시 실행할 때(이미지 교체, 모니터링 규칙·대시보드 변경 등)는 먼저 `bash k8s/deploy.sh plan` 으로 바뀔 내용(kubectl diff)을 확인한다.
+  Prometheus 설정이 바뀌면 Pod 가 새로 떠서 그때까지의 시계열이 사라진다 (저장소 emptyDir)
 - 6 → 7 → 8 순서를 지킨다: 인증서가 바뀐 뒤에 검증을 켜고, 모두 TLS 로 붙은 뒤에 평문을 막아야 접속이 끊기지 않는다.
 - 7·8 은 복제가 다시 붙는 동안 동기 복제 쓰기가 잠시 멈출 수 있다 (스크립트가 대기 시간을 잰다). 접수가 적은 때 실행한다.
 - 읽기 전용 상태 확인: `bash config/db/setup-db-tls.sh status <DB1> <DB2>`
-

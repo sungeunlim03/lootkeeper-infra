@@ -8,9 +8,10 @@
 #   selfcheck : 앱 계정 4개로 Pod 에서 DB 접속·출발지·권한·TLS 확인 (SELFCHECK_REQUIRE=verify-full,hostssl 로 엄격하게)
 #   apps      : 앱 배포 (receiver·dispatcher·status-api·item-server)
 #   shop      : 시연 상점(shop 네임스페이스)과 item-server 접근 제한(NetworkPolicy) 적용
-#   plan      : apps·shop 단계가 바꿀 내용을 kubectl diff 로 보여 준다 (클러스터는 바꾸지 않음)
+#   plan      : apps·shop·monitoring 단계가 바꿀 내용을 kubectl diff 로 보여 준다 (클러스터는 바꾸지 않음)
 #   resolve-images : k8s/approved-images.txt 의 이름:태그를 워커가 실제로 받아 digest 를 확인하고 그 파일에 적는다
-#   monitoring: Prometheus·Grafana (승인 목록의 digest 고정 이미지로)
+#   monitoring: Prometheus·Grafana (승인 목록의 digest 고정 이미지로). 끝에 rules 확인까지 한다
+#   rules     : Prometheus 기록 규칙이 모두 평가되고 오류가 없는지, 저장소의 규칙 이름과 같은지 확인 (읽기만)
 #   status    : 배포 상태 보기
 #
 # 비밀 값 처리
@@ -20,7 +21,7 @@
 # - 컨트롤 노드에 ~/lk-k8s 폴더(매니페스트 사본)를 만든다. 비밀 값은 이 폴더에 쓰지 않는다
 set -euo pipefail
 
-STEP="${1:?단계 필요: prepare | pull-test | selfcheck | plan | apps | shop | resolve-images | monitoring | status}"
+STEP="${1:?단계 필요: prepare | pull-test | selfcheck | plan | apps | shop | resolve-images | monitoring | rules | status}"
 : "${CTRL:?CTRL(컨트롤 노드 IP) 환경 변수가 필요합니다}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 "cloud@$CTRL")
@@ -34,6 +35,64 @@ sync_manifests() {
   # 컨트롤 노드의 이전 사본(~/lk-k8s)을 지우고 저장소의 k8s/ 를 통째로 복사
   "${SSH[@]}" "rm -rf ~/lk-k8s"
   scp -q -o BatchMode=yes -r "$ROOT/k8s" "cloud@$CTRL:lk-k8s"
+}
+
+mon_seds() {  # 모니터링 매니페스트 자리표시자 치환식 → SEDS (승인 목록 이미지, Prometheus 설정 해시)
+  local list="$ROOT/k8s/approved-images.txt" key val sha
+  SEDS=""
+  while IFS='=' read -r key val; do
+    [[ "$key" =~ ^IMAGE_[A-Z0-9_]+$ ]] || continue
+    [[ "$val" =~ ^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] \
+      || { echo "중단: $key 가 digest 고정이 아님 ($val). bash k8s/deploy.sh resolve-images 먼저"; exit 1; }
+    SEDS="$SEDS -e s#$key#$val#"
+  done < "$list"
+  # Prometheus 는 설정·규칙 파일을 다시 읽지 않는다 → 파일 해시를 Pod 주석에 넣어, 바뀌면 Pod 가 새로 뜨게 한다
+  sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$ROOT/k8s/monitoring/prometheus.yaml")
+  [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "중단: prometheus.yaml 해시 계산 실패"; exit 1; }
+  SEDS="$SEDS -e s#PROM_CONFIG_SHA#$sha#"
+}
+
+# Prometheus 기록 규칙 확인: 저장소의 규칙 이름과 Prometheus 가 읽은 규칙이 같고, 모두 health=ok 인지
+# - 새로 뜬 직후에는 아직 평가 전(unknown)일 수 있어 5초 간격으로 LK_RULE_TRIES(기본 12)번까지 다시 본다
+# - 오류(err)·이름 불일치·응답을 읽지 못함은 바로 실패
+check_rules() {
+  local tries="${LK_RULE_TRIES:-12}" i=0 rc
+  while :; do
+    i=$((i + 1)); rc=0
+    "${SSH[@]}" "kubectl -n monitoring exec deploy/prometheus -- wget -qO- 'http://localhost:9090/api/v1/rules'" \
+      | python3 -c 'import json,re,sys
+want=set(re.findall(r"^\s*- record: (\S+)\s*$", open(sys.argv[1],encoding="utf-8").read(), re.M))
+try:
+    d=json.load(sys.stdin)
+    got={r["name"]:(r.get("health"),r.get("lastError","")) for g in d["data"]["groups"] for r in g["rules"] if r.get("type")=="recording"}
+except Exception as e:
+    print("  규칙 응답을 읽지 못함:", e); sys.exit(1)
+for n in sorted(got): print(f"  {n:<36} {got[n][0]}" + (f"  오류: {got[n][1]}" if got[n][1] else ""))
+miss=sorted(want-set(got)); extra=sorted(set(got)-want)
+if not want: print("  저장소에서 규칙 이름을 찾지 못함"); sys.exit(1)
+if miss or extra: print("  저장소와 다름 — 없음:", miss, "/ 저장소에 없는 규칙:", extra); sys.exit(1)
+if any(h=="err" for h,_ in got.values()): sys.exit(1)
+sys.exit(0 if all(h=="ok" for h,_ in got.values()) else 3)' "$ROOT/k8s/monitoring/prometheus.yaml" || rc=$?
+    case "$rc" in
+      0) echo "== 기록 규칙 ${i}번째 확인: 모두 ok"; break ;;
+      3) [ "$i" -lt "$tries" ] || { echo "실패: 기록 규칙이 ${tries}번 확인하는 동안 평가되지 않음"; exit 1; }
+         echo "  (아직 평가 전 규칙이 있음, 5초 뒤 다시)"; sleep 5 ;;
+      *) echo "실패: 기록 규칙 확인 (종료 코드 $rc)"; exit 1 ;;
+    esac
+  done
+  echo "== 지금 값 (참고)"
+  "${SSH[@]}" "kubectl -n monitoring exec deploy/prometheus -- sh -c 'for q in lk:queue_waiting_total lk:item_server_up_pods lk:delivery_samples_5m lk:delivery_latency_p95_seconds; do printf \"%s \" \$q; wget -qO- \"http://localhost:9090/api/v1/query?query=\$q\"; echo; done'" \
+    | python3 -c 'import json,sys
+ok=True
+for line in sys.stdin:
+    if not line.strip(): continue
+    q,_,body=line.partition(" ")
+    try:
+        r=json.loads(body)["data"]["result"]
+        print(f"  {q:<36} " + (r[0]["value"][1] if r else "(값 없음)"))
+    except Exception:
+        print(f"  {q:<36} 읽기 실패"); ok=False
+sys.exit(0 if ok else 1)'
 }
 
 put_secret() {  # $1 네임스페이스  $2 Secret 이름  $3 키  $4 값(표준 입력으로만 전달)
@@ -108,16 +167,24 @@ case "$STEP" in
     "${SSH[@]}" "bash ~/lk-k8s/checks/selfcheck.sh '$IMAGE' '${SELFCHECK_REQUIRE:-}'"
     ;;
   plan)
-    need_image; sync_manifests
+    need_image; sync_manifests; mon_seds
     # kubectl diff 종료 코드: 0 = 차이 없음, 1 = 차이 있음(정상), 그 밖 = 오류 → 오류는 숨기지 않고 실패로 끝낸다
+    # 대시보드는 monitoring 단계와 같은 방법으로 ConfigMap 을 만들어(적용하지 않고) 비교한다
     "${SSH[@]}" "set -u; n=0
-      for f in apps.yaml shop.yaml netpol.yaml; do
+      for f in apps.yaml shop.yaml netpol.yaml monitoring/prometheus.yaml monitoring/grafana.yaml grafana-dashboards; do
         echo \"== \$f\"
-        sed 's#IMAGE_REF#$IMAGE#' ~/lk-k8s/\$f > ~/lk-k8s/plan-\$f
-        rc=0; kubectl diff -f ~/lk-k8s/plan-\$f || rc=\$?
+        p=~/lk-k8s/plan-\$(basename \$f)
+        if [ \$f = grafana-dashboards ]; then
+          p=\$p.yaml
+          kubectl -n monitoring create configmap grafana-dashboards --from-file=lootkeeper.json=\$HOME/lk-k8s/monitoring/dashboard-lootkeeper.json --dry-run=client -o yaml > \$p \\
+            || { echo '대시보드 ConfigMap 만들기 실패' >&2; exit 2; }
+        else
+          sed -e 's#IMAGE_REF#$IMAGE#' $SEDS ~/lk-k8s/\$f > \$p
+        fi
+        rc=0; kubectl diff -f \$p || rc=\$?
         case \$rc in 0) echo '   (차이 없음)' ;; 1) n=\$((n+1)) ;; *) echo \"kubectl diff 실패: \$f (종료 코드 \$rc)\" >&2; exit 2 ;; esac
       done
-      echo \"== 차이가 있는 파일 \${n}개. 확인한 뒤 apps·shop 단계를 실행하세요\""
+      echo \"== 차이가 있는 파일 \${n}개. 확인한 뒤 apps·shop·monitoring 중 필요한 단계를 실행하세요\""
     ;;
   apps)
     need_image; sync_manifests
@@ -165,15 +232,7 @@ print(f"k8s/approved-images.txt 에 {len(got)}개 기록. git diff k8s/approved-
 ' "$LIST"
     ;;
   monitoring)
-    sync_manifests
-    LIST="$ROOT/k8s/approved-images.txt"
-    SEDS=""
-    while IFS='=' read -r key val; do
-      [[ "$key" =~ ^IMAGE_[A-Z0-9_]+$ ]] || continue
-      [[ "$val" =~ ^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] \
-        || { echo "중단: $key 가 digest 고정이 아님 ($val). bash k8s/deploy.sh resolve-images 먼저"; exit 1; }
-      SEDS="$SEDS -e s#$key#$val#"
-    done < "$LIST"
+    sync_manifests; mon_seds
     "${SSH[@]}" "kubectl -n monitoring create configmap grafana-dashboards --from-file=lootkeeper.json=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - >/dev/null && echo '  ConfigMap monitoring/grafana-dashboards 적용'" < "$ROOT/k8s/monitoring/dashboard-lootkeeper.json"
     "${SSH[@]}" "sed $SEDS ~/lk-k8s/monitoring/prometheus.yaml | kubectl apply -f - && sed $SEDS ~/lk-k8s/monitoring/grafana.yaml | kubectl apply -f -"
     for d in prometheus grafana; do
@@ -188,6 +247,10 @@ for t in d:
     a=t["labels"].get("app", t["labels"].get("job"))
     c[a][1]+=1; c[a][0]+= t["health"]=="up"
 for a,(u,n) in sorted(c.items()): print(f"  {a:<12} {u}/{n} up")'
+    check_rules
+    ;;
+  rules)
+    check_rules
     ;;
   status)
     "${SSH[@]}" "for ns in lootkeeper game shop monitoring; do kubectl get pods,svc -n \$ns -o wide; echo; done"
