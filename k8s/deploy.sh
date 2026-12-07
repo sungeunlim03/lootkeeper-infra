@@ -11,7 +11,8 @@
 #   plan      : apps·shop·monitoring 단계가 바꿀 내용을 kubectl diff 로 보여 준다 (클러스터는 바꾸지 않음)
 #   resolve-images : k8s/approved-images.txt 의 이름:태그를 워커가 실제로 받아 digest 를 확인하고 그 파일에 적는다
 #   monitoring: Prometheus·Grafana (승인 목록의 digest 고정 이미지로). 끝에 rules 확인까지 한다
-#   rules     : Prometheus 기록 규칙이 모두 평가되고 오류가 없는지, 저장소의 규칙 이름과 같은지 확인 (읽기만)
+#   rules     : Prometheus 수집 대상(앱 5종 + 자신)이 모두 up 인지, 기록 규칙이 모두 평가되고 오류가 없는지,
+#               저장소의 규칙 이름과 같은지 확인 (읽기만)
 #   status    : 배포 상태 보기
 #
 # 비밀 값 처리
@@ -50,6 +51,37 @@ mon_seds() {  # 모니터링 매니페스트 자리표시자 치환식 → SEDS 
   sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$ROOT/k8s/monitoring/prometheus.yaml")
   [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "중단: prometheus.yaml 해시 계산 실패"; exit 1; }
   SEDS="$SEDS -e s#PROM_CONFIG_SHA#$sha#"
+}
+
+# Prometheus 수집 대상 확인: 앱 5종(receiver·dispatcher·status-api·item-server·shop)과 prometheus 자신이 1개 이상씩 있고 모두 up 인지
+# - 새로 뜬 직후에는 대상을 아직 찾지 못했거나(0개) 첫 수집 전(unknown)일 수 있어 5초 간격으로 LK_TARGET_TRIES(기본 12)번까지 다시 본다
+# - 12/7 배포에서 대상 0개인데도 목록만 비어 있고 성공으로 끝났던 것을 막기 위함. 앱 장애 시험 중에는 실패하는 것이 맞다
+check_targets() {
+  local tries="${LK_TARGET_TRIES:-12}" i=0 rc
+  while :; do
+    i=$((i + 1)); rc=0
+    "${SSH[@]}" "kubectl -n monitoring exec deploy/prometheus -- wget -qO- 'http://localhost:9090/api/v1/targets?state=active'" \
+      | python3 -c 'import json,sys,collections
+want=["receiver","dispatcher","status-api","item-server","shop","prometheus"]
+try:
+    d=json.load(sys.stdin)["data"]["activeTargets"]
+except Exception as e:
+    print("  대상 응답을 읽지 못함:", e); sys.exit(1)
+c=collections.defaultdict(lambda:[0,0])
+for t in d:
+    a=t["labels"].get("app", t["labels"].get("job"))
+    c[a][1]+=1; c[a][0]+= t["health"]=="up"
+for a,(u,n) in sorted(c.items()): print(f"  {a:<12} {u}/{n} up")
+miss=[a for a in want if c[a][1]==0]
+if miss: print("  아직 없는 대상:", miss)
+sys.exit(0 if not miss and all(u==n for u,n in c.values()) else 3)' || rc=$?
+    case "$rc" in
+      0) echo "== 수집 대상 ${i}번째 확인: 모두 up"; break ;;
+      3) [ "$i" -lt "$tries" ] || { echo "실패: 수집 대상이 ${tries}번 확인하는 동안 모두 up 이 되지 않음"; exit 1; }
+         echo "  (5초 뒤 다시)"; sleep 5 ;;
+      *) echo "실패: 수집 대상 확인 (종료 코드 $rc)"; exit 1 ;;
+    esac
+  done
 }
 
 # Prometheus 기록 규칙 확인: 저장소의 규칙 이름과 Prometheus 가 읽은 규칙이 같고, 모두 health=ok 인지
@@ -239,17 +271,12 @@ print(f"k8s/approved-images.txt 에 {len(got)}개 기록. git diff k8s/approved-
       "${SSH[@]}" "kubectl -n monitoring rollout status deploy/$d --timeout=240s"
     done
     echo "== Prometheus 가 읽고 있는 대상 (app 별 정상/전체)"
-    "${SSH[@]}" "kubectl -n monitoring exec deploy/prometheus -- wget -qO- 'http://localhost:9090/api/v1/targets?state=active'" \
-      | python3 -c 'import json,sys,collections
-d=json.load(sys.stdin)["data"]["activeTargets"]
-c=collections.defaultdict(lambda:[0,0])
-for t in d:
-    a=t["labels"].get("app", t["labels"].get("job"))
-    c[a][1]+=1; c[a][0]+= t["health"]=="up"
-for a,(u,n) in sorted(c.items()): print(f"  {a:<12} {u}/{n} up")'
+    check_targets
     check_rules
     ;;
   rules)
+    echo "== Prometheus 가 읽고 있는 대상 (app 별 정상/전체)"
+    check_targets
     check_rules
     ;;
   status)

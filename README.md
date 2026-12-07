@@ -82,7 +82,7 @@
 | 15 | `bash k8s/deploy.sh apps` | 앱 배포 (각 Pod 의 `/metrics` 포함) |
 | 16 | `bash k8s/deploy.sh shop` | 시연 상점(모의 결제사)과 item-server 접근 제한(NetworkPolicy) |
 | 17 | `bash k8s/deploy.sh resolve-images` | Prometheus·Grafana 이미지를 워커가 받아 digest 확인 → `k8s/approved-images.txt` 에 기록 (처음 한 번, 버전 바꿀 때) |
-| 18 | `bash k8s/deploy.sh monitoring` | Prometheus·Grafana (승인한 digest 고정 이미지). 끝에 기록 규칙 확인 (`bash k8s/deploy.sh rules` 로 따로도 가능) |
+| 18 | `bash k8s/deploy.sh monitoring` | Prometheus·Grafana (승인한 digest 고정 이미지). 끝에 수집 대상·기록 규칙 확인 (`bash k8s/deploy.sh rules` 로 따로도 가능) |
 | 19 | `bash config/lb/setup-lb.sh <LB> "<워커 3대>" --apply` | lb 에 `/shop/`·`/grafana/` 경로 추가 (10과 같은 스크립트, 16·18 뒤에 다시 실행) |
 | 20 | `VIA=lb bash tests/cloud/e2e_roundtrip.sh 100` | 정상 흐름 100건 대조 (https, 시험용 CA 로 검증) |
 

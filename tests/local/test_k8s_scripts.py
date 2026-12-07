@@ -22,6 +22,11 @@ deploy.sh rules (Prometheus 기록 규칙 확인, 가짜 ssh·kubectl·sleep, �
 | K12 처음 평가 전 → 다음 확인에서 ok | 종료 0 (2번째 확인) |
 | K13 저장소 규칙 하나가 Prometheus 에 없음 | 실패 |
 | K14 응답을 읽지 못함(빈 응답) | 실패 |
+| K15 수집 대상 0개가 계속 (12/7 배포 직후 모습) | 정해진 횟수 뒤 실패, 규칙 확인으로 넘어가지 않음 |
+| K16 대상 0개 → 다음 확인에서 모두 up | 종료 0 |
+| K17 item-server 대상 없음 | 실패 |
+| K18 dispatcher 대상 down | 실패 |
+| K19 대상 응답을 읽지 못함 | 실패 |
 
 실행: python3 -u tests/local/test_k8s_scripts.py
 """
@@ -84,6 +89,9 @@ case "$*" in
   "-n monitoring exec deploy/prometheus -- wget -qO- http://localhost:9090/api/v1/rules")
      n=$(cat "$HOME/rules-n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$HOME/rules-n"
      set -- $FAKE_RULES; shift $(( n > $# ? $# - 1 : n - 1 )); cat "$1" ;;
+  "-n monitoring exec deploy/prometheus -- wget -qO- http://localhost:9090/api/v1/targets?state=active")
+     n=$(cat "$HOME/targets-n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$HOME/targets-n"
+     set -- $FAKE_TARGETS; shift $(( n > $# ? $# - 1 : n - 1 )); cat "$1" ;;
   "-n monitoring exec deploy/prometheus -- sh -c "*)
      for q in lk:queue_waiting_total lk:item_server_up_pods; do
        printf '%s {"status":"success","data":{"result":[{"metric":{},"value":[1,"2"]}]}}\n' "$q"; done ;;
@@ -122,8 +130,21 @@ def rules_json(health=None, drop=()):
     return json.dumps({"status": "success", "data": {"groups": [{"name": "lootkeeper", "rules": rules}]}})
 
 
-def run_rules(responses, tries="3"):
-    """responses: 차례로 돌려줄 규칙 응답(문자열) 목록. 마지막 것은 그 뒤로도 계속 돌려준다"""
+APPS = {"receiver": 2, "dispatcher": 2, "status-api": 2, "item-server": 2, "shop": 1}
+
+
+def targets_json(apps=None, down=()):
+    """apps: app 이름 → Pod 수 (기본 실제 구성). down: health 를 down 으로 할 app"""
+    apps = APPS if apps is None else apps
+    t = [{"labels": {"job": "prometheus"}, "health": "up"}] if "prometheus" not in down else []
+    for a, n in apps.items():
+        t += [{"labels": {"job": "lootkeeper-pods", "app": a}, "health": "down" if a in down else "up"} for _ in range(n)]
+    return json.dumps({"status": "success", "data": {"activeTargets": t}})
+
+
+def run_rules(responses, tries="3", targets=None):
+    """responses: 차례로 돌려줄 규칙 응답(문자열) 목록. 마지막 것은 그 뒤로도 계속 돌려준다. targets 도 같은 방식"""
+    targets = targets or [targets_json()]
     with tempfile.TemporaryDirectory() as d:
         for name, body in (("ssh", PLAN_FAKE_SSH), ("kubectl", PLAN_FAKE_KUBECTL), ("sleep", FAKE_SLEEP)):
             f = Path(d) / name
@@ -136,9 +157,15 @@ def run_rules(responses, tries="3"):
             f = Path(d) / f"rules-{i}.json"
             f.write_text(body)
             files.append(str(f))
+        tfiles = []
+        for i, body in enumerate(targets):
+            f = Path(d) / f"targets-{i}.json"
+            f.write_text(body)
+            tfiles.append(str(f))
         log = Path(d) / "calls.log"
         env = {**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "HOME": str(home), "CTRL": "fake",
-               "FAKE_LOG": str(log), "FAKE_RULES": " ".join(files), "LK_RULE_TRIES": tries}
+               "FAKE_LOG": str(log), "FAKE_RULES": " ".join(files), "LK_RULE_TRIES": tries,
+               "FAKE_TARGETS": " ".join(tfiles), "LK_TARGET_TRIES": tries}
         r = subprocess.run(["bash", str(ROOT / "k8s" / "deploy.sh"), "rules"], env=env, capture_output=True, text=True,
                            timeout=30)
         return r.returncode, r.stdout + r.stderr
@@ -189,6 +216,18 @@ def main():
     check("K13 규칙 하나 없음", rc == 1 and "저장소와 다름" in out and RECORDS[-1] in out, f"종료 코드 {rc}")
     rc, out = run_rules([""])
     check("K14 빈 응답", rc == 1 and "규칙 응답을 읽지 못함" in out, f"종료 코드 {rc}")
+
+    rc, out = run_rules([rules_json()], targets=[targets_json(apps={}, down=("prometheus",))])
+    check("K15 대상 0개가 계속 (12/7 배포 때 모습)", rc == 1 and "3번 확인하는 동안 모두 up 이 되지 않음" in out
+          and "기록 규칙" not in out, f"종료 코드 {rc}")
+    rc, out = run_rules([rules_json()], targets=[targets_json(apps={}, down=("prometheus",)), targets_json()])
+    check("K16 대상 0개 → 모두 up", rc == 0 and "2번째 확인: 모두 up" in out and "item-server  2/2 up" in out, f"종료 코드 {rc}")
+    rc, out = run_rules([rules_json()], targets=[targets_json(apps={k: v for k, v in APPS.items() if k != "item-server"})])
+    check("K17 item-server 대상 없음", rc == 1 and "아직 없는 대상: ['item-server']" in out, f"종료 코드 {rc}")
+    rc, out = run_rules([rules_json()], targets=[targets_json(down=("dispatcher",))])
+    check("K18 dispatcher down", rc == 1 and "dispatcher   0/2 up" in out, f"종료 코드 {rc}")
+    rc, out = run_rules([rules_json()], targets=[""])
+    check("K19 대상 빈 응답", rc == 1 and "대상 응답을 읽지 못함" in out and "기록 규칙" not in out, f"종료 코드 {rc}")
     print(f"\n결과: {sum(results)}/{len(results)} 통과")
     raise SystemExit(0 if all(results) else 1)
 

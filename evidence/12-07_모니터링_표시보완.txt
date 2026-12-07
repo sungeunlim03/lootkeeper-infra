@@ -1,0 +1,39 @@
+# [실행 기록 요약본, IP 없음] 12/7 16:58 무렵~23:29 KST  모니터링 집계·표시 보완 배포와 확인
+# 실행: 사용자 PC (VPN). 커밋 cf03ff4. 명령: bash k8s/deploy.sh plan → bash k8s/deploy.sh monitoring → bash k8s/deploy.sh rules
+# 요약본인 이유: ssh 경고 줄(post-quantum 안내)·kubectl diff 의 last-applied 긴 줄을 빼고 판정만 남김
+# 캡처: 12-07_Grafana_표시보완.png (23:29, IP·계정 없음 → 가리지 않음)
+
+## 1. 왜 (S1 시연 증빙에서 찾은 문제, 교차 검토 27번)
+- 지급 대기 건수: 상태별 최댓값을 따로 골라 더하는 규칙이라 두 status-api Pod·두 순간의 값이 섞여 DB 최대 3 인데 4 표시
+- 지급 지연 p95: 마지막 값을 계속 보여 줌 + 표본 3건을 구간 보간(4.55분, 실제 최대 155.6초)
+- 수집 대상 칸: item-server 가 0개가 되면 분모도 줄어 장애 중에도 7/7 "정상"
+
+## 2. CI (iac-check, GitHub Actions) [검증·CI]
+- main cf03ff4 (#10): 통과. 이 실행이 promtool 규칙 단위 시험(tests/ci/prom_rules_test.yml)의 첫 실행
+- 고장 시험 4개 모두 빨간색: m7-prom-queue(#11, 예전 대기 규칙) · m8-prom-p95(#12, 표본 조건 제거) · m9-prom-itemup(#13, 0 채움 제거) · m10-dash-ref(#14, 없는 규칙 이름)
+- 범위: 실행 전체가 실패한 것까지 확인. 실패한 단계·시험 이름은 로그로 아직 확인하지 않음
+
+## 3. plan (클러스터 변경 없음)
+- apps·shop·netpol·grafana.yaml: 차이 없음
+- prometheus Deployment: Pod 주석 lootkeeper/config-sha256 추가만 (→ Pod 재시작, emptyDir 라 시계열 초기화)
+- prometheus-config: 대기 규칙 교체, lk:queue_waiting_total·lk:delivery_samples_5m·lk:item_server_up_pods 추가, p95 에 표본 20건 조건
+- grafana-dashboards: 윗줄 7칸 배치, p95 칸 지금 값만·"표본 부족", 수집 칸 이름 변경, item-server 응답 Pod 칸, 대기열 그래프 쌓지 않음
+
+## 4. 적용 (16:58 무렵) [실행·클라우드]
+- configmap/prometheus-config configured, deployment.apps/prometheus configured, 나머지 unchanged. prometheus rollout 완료
+- 기록 규칙: 1번째 확인 9개 모두 unknown(평가 전) → 2번째 확인 모두 ok, 저장소 규칙 이름과 같음
+- 문제: "읽고 있는 대상" 목록이 비어 있었고 지금 값이 queue_waiting_total 없음, item_server_up_pods 0 이었는데 성공으로 끝남
+  → 새로 뜬 Prometheus 가 아직 대상을 찾기 전이었던 것으로 보임(6시간 뒤 확인에서 정상, 아래 5). 그 순간의 원인은 확인하지 않음
+  → 도구 보완: deploy.sh 가 수집 대상(앱 5종 + 자신)이 모두 up 이 될 때까지 다시 보고, 안 되면 실패로 끝나게 고침 (로컬 시험 K15~K19)
+
+## 5. 확인 (23:29) [검증·클라우드]
+bash k8s/deploy.sh rules → 기록 규칙 1번째 확인 모두 ok
+  lk:queue_waiting_total 0 / lk:item_server_up_pods 2 / lk:delivery_samples_5m 0 / lk:delivery_latency_p95_seconds 값 없음
+bash k8s/deploy.sh status → item-server 2개 Running, prometheus 1개(6h30m), 나머지 앱 Pod Running
+Grafana 캡처: 윗줄 7칸 — 지급 대기 0, 가장 오래 기다린 시간 0s, 최근 5분 지급 0, 웹훅 오류 0%, 지급 지연 p95 "표본 부족 (5분 20건 미만)",
+  발견된 대상 수집 성공 9/9, item-server 응답 Pod 2. 대기열 그래프 범례에 전체·in_flight·pending
+- 칸이 좁아 제목이 줄여 보임("발…", "ite…"). 제목 전체는 마우스를 올리면 보임
+
+## 6. 아직 보지 않은 것
+- 장애 중에 새 칸들이 기대대로 바뀌는지(item-server 응답 Pod 0, 대기 건수 = DB 값)는 다음 장애 시험(net-cut)에서 같이 본다
+- p95 가 표본 20건 이상에서 값을 내는 것은 promtool 단위 시험(P1)으로만 확인. 클라우드에서는 S2 부하 시험에서 확인
