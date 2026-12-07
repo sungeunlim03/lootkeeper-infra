@@ -1,0 +1,12 @@
+{
+  "prefix": "fbn1207234332",
+  "sent_events": 300,
+  "acked": 300,
+  "not_acked": 0,
+  "requests": 300,
+  "send_seconds": 29.94,
+  "rate": 10.0,
+  "started_at": 1796654638.707,
+  "ended_at": 1796654668.643,
+  "latency_p95_ms": 32.5
+}
