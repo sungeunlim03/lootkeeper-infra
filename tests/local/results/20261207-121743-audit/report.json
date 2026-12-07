@@ -1,0 +1,57 @@
+[
+  {
+    "case": "A1 감사 계정 권한 9항목",
+    "pass": true,
+    "detail": "t 9개, f 0개"
+  },
+  {
+    "case": "A2 두 번 적용",
+    "pass": true,
+    "detail": "종료 코드 0, t 9개"
+  },
+  {
+    "case": "A3 lk_audit 쓰기 시도",
+    "pass": true,
+    "detail": "ReadOnlySqlTransaction cannot execute INSERT in a read-only transaction"
+  },
+  {
+    "case": "A4 권한을 넓히면 잡아냄",
+    "pass": true,
+    "detail": "f 2개"
+  },
+  {
+    "case": "R1 정상 N건 + --expect-count N",
+    "pass": true,
+    "detail": "종료 코드 0, 건수 {'ledger_events': 20, 'acked_by_receiver': 20, 'stored_events': 20, 'delivered': 20, 'granted': 20}"
+  },
+  {
+    "case": "R2 발송 기록 0건",
+    "pass": true,
+    "detail": "종료 코드 1, 불일치 {'ledger_events': 0, 'acked_by_receiver': 0, 'stored_events': 0, 'delivered': 0, 'granted': 0}"
+  },
+  {
+    "case": "R3 접수 0건",
+    "pass": true,
+    "detail": "기존 판정만: 종료 코드 0(ok=True) → --expect-count: 종료 코드 1"
+  },
+  {
+    "case": "R4 지급 1건 누락",
+    "pass": true,
+    "detail": "종료 코드 1"
+  },
+  {
+    "case": "R5 접수 N-1건",
+    "pass": true,
+    "detail": "종료 코드 1, 불일치 {'acked_by_receiver': 19, 'delivered': 19, 'granted': 19}"
+  },
+  {
+    "case": "M1 발송 도구 CLI",
+    "pass": true,
+    "detail": "서명 검증 True, 실행별 사용자 ID True, 키 노출 False, 요약 {'prefix': 'rtest', 'sent_events': 10, 'acked': 10, 'not_acked': 0, 'requests': 10, 'send_seconds': 1.1, 'rate': 0.0, 'started_at': 1796613462.053, 'ended_at': 1796613463.158, 'latency_p95_ms': 25.1}"
+  },
+  {
+    "case": "서버 로그에 감사 비밀번호 원문 없음",
+    "pass": true,
+    "detail": "확인"
+  }
+]

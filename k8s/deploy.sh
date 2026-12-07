@@ -8,6 +8,7 @@
 #   selfcheck : 앱 계정 4개로 Pod 에서 DB 접속·출발지·권한·TLS 확인 (SELFCHECK_REQUIRE=verify-full,hostssl 로 엄격하게)
 #   apps      : 앱 배포 (receiver·dispatcher·status-api·item-server)
 #   shop      : 시연 상점(shop 네임스페이스)과 item-server 접근 제한(NetworkPolicy) 적용
+#   plan      : apps·shop 단계가 바꿀 내용을 kubectl diff 로 보여 준다 (클러스터는 바꾸지 않음)
 #   resolve-images : k8s/approved-images.txt 의 이름:태그를 워커가 실제로 받아 digest 를 확인하고 그 파일에 적는다
 #   monitoring: Prometheus·Grafana (승인 목록의 digest 고정 이미지로)
 #   status    : 배포 상태 보기
@@ -19,7 +20,7 @@
 # - 컨트롤 노드에 ~/lk-k8s 폴더(매니페스트 사본)를 만든다. 비밀 값은 이 폴더에 쓰지 않는다
 set -euo pipefail
 
-STEP="${1:?단계 필요: prepare | pull-test | selfcheck | apps | shop | resolve-images | monitoring | status}"
+STEP="${1:?단계 필요: prepare | pull-test | selfcheck | plan | apps | shop | resolve-images | monitoring | status}"
 : "${CTRL:?CTRL(컨트롤 노드 IP) 환경 변수가 필요합니다}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 "cloud@$CTRL")
@@ -105,6 +106,18 @@ case "$STEP" in
   selfcheck)
     need_image; sync_manifests
     "${SSH[@]}" "bash ~/lk-k8s/checks/selfcheck.sh '$IMAGE' '${SELFCHECK_REQUIRE:-}'"
+    ;;
+  plan)
+    need_image; sync_manifests
+    # kubectl diff 종료 코드: 0 = 차이 없음, 1 = 차이 있음(정상), 그 밖 = 오류 → 오류는 숨기지 않고 실패로 끝낸다
+    "${SSH[@]}" "set -u; n=0
+      for f in apps.yaml shop.yaml netpol.yaml; do
+        echo \"== \$f\"
+        sed 's#IMAGE_REF#$IMAGE#' ~/lk-k8s/\$f > ~/lk-k8s/plan-\$f
+        rc=0; kubectl diff -f ~/lk-k8s/plan-\$f || rc=\$?
+        case \$rc in 0) echo '   (차이 없음)' ;; 1) n=\$((n+1)) ;; *) echo \"kubectl diff 실패: \$f (종료 코드 \$rc)\" >&2; exit 2 ;; esac
+      done
+      echo \"== 차이가 있는 파일 \${n}개. 확인한 뒤 apps·shop 단계를 실행하세요\""
     ;;
   apps)
     need_image; sync_manifests

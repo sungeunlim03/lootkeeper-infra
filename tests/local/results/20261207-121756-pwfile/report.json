@@ -1,0 +1,123 @@
+[
+  {
+    "case": "P0 서버 비밀번호 저장 방식",
+    "pass": true,
+    "secret_leaked": false,
+    "detail": "rolpassword 접두어 = SCRAM-SHA-256$",
+    "output": null,
+    "app_log_first_line": ""
+  },
+  {
+    "case": "P1 올바른 비밀번호 파일 (root)",
+    "pass": true,
+    "secret_leaked": false,
+    "detail": "result=connected",
+    "output": {
+      "user": "lk_test",
+      "result": "connected",
+      "elapsed_s": 0.18
+    },
+    "app_log_first_line": ""
+  },
+  {
+    "case": "P2 틀린 비밀번호",
+    "pass": true,
+    "secret_leaked": false,
+    "detail": "result=error type=PoolTimeout (4.19s)",
+    "output": {
+      "result": "error",
+      "error_type": "PoolTimeout",
+      "error": "couldn't get a connection after 4.00 sec",
+      "elapsed_s": 4.19
+    },
+    "app_log_first_line": "psycopg.pool WARNING error connecting in 'pwtest': connection failed: connection to server at \"127.0.0.1\", port 55433 failed: FATAL:  password authentication failed for user \"lk_test\""
+  },
+  {
+    "case": "P3 파일 없음",
+    "pass": true,
+    "secret_leaked": false,
+    "detail": "비밀 값 파일이 없습니다: /tmp/lk-pwfile-4vr5xgo7/secret/missing",
+    "output": {
+      "result": "error",
+      "error_type": "RuntimeError",
+      "error": "비밀 값 파일이 없습니다: /tmp/lk-pwfile-4vr5xgo7/secret/missing",
+      "elapsed_s": 0.2
+    },
+    "app_log_first_line": ""
+  },
+  {
+    "case": "P4 빈 파일",
+    "pass": true,
+    "secret_leaked": false,
+    "detail": "비밀 값 파일이 비어 있습니다: /tmp/lk-pwfile-4vr5xgo7/secret/empty",
+    "output": {
+      "result": "error",
+      "error_type": "RuntimeError",
+      "error": "비밀 값 파일이 비어 있습니다: /tmp/lk-pwfile-4vr5xgo7/secret/empty",
+      "elapsed_s": 0.17
+    },
+    "app_log_first_line": ""
+  },
+  {
+    "case": "P5 읽기 권한 없음 (root:root 0400, UID 10001)",
+    "pass": true,
+    "secret_leaked": false,
+    "detail": "비밀 값 파일을 읽을 권한이 없습니다: /tmp/lk-pwfile-4vr5xgo7/secret/root_only",
+    "output": {
+      "result": "error",
+      "error_type": "RuntimeError",
+      "error": "비밀 값 파일을 읽을 권한이 없습니다: /tmp/lk-pwfile-4vr5xgo7/secret/root_only",
+      "elapsed_s": 0.16
+    },
+    "app_log_first_line": ""
+  },
+  {
+    "case": "P6 K8s 방식 권한 (root:10001 0440, UID 10001)",
+    "pass": true,
+    "secret_leaked": false,
+    "detail": "result=connected",
+    "output": {
+      "user": "lk_test",
+      "result": "connected",
+      "elapsed_s": 0.16
+    },
+    "app_log_first_line": ""
+  },
+  {
+    "case": "P7 DSN에 password 포함",
+    "pass": true,
+    "secret_leaked": false,
+    "detail": "DSN에 password를 넣지 말고 DB_PASSWORD_FILE을 쓰세요",
+    "output": {
+      "result": "error",
+      "error_type": "RuntimeError",
+      "error": "DSN에 password를 넣지 말고 DB_PASSWORD_FILE을 쓰세요",
+      "elapsed_s": 0.16
+    },
+    "app_log_first_line": ""
+  },
+  {
+    "case": "서버 로그: SCRAM 인증 성공 기록",
+    "pass": true,
+    "secret_leaked": false,
+    "detail": "connection authenticated ... method=scram-sha-256 있음",
+    "output": null,
+    "app_log_first_line": ""
+  },
+  {
+    "case": "서버 로그: 틀린 비밀번호 거부 기록",
+    "pass": true,
+    "secret_leaked": false,
+    "detail": "password authentication failed 있음",
+    "output": null,
+    "app_log_first_line": ""
+  },
+  {
+    "case": "서버 로그에 비밀번호 원문 없음",
+    "pass": true,
+    "secret_leaked": false,
+    "detail": "확인",
+    "output": null,
+    "app_log_first_line": ""
+  }
+]

@@ -1,0 +1,23 @@
+2026-12-07 12:15:22,487 httpx INFO HTTP Request: POST http://127.0.0.1:18092/grants "HTTP/1.1 200 OK"
+2026-12-07 12:15:22,693 httpx INFO HTTP Request: POST http://127.0.0.1:18092/grants "HTTP/1.1 200 OK"
+2026-12-07 12:15:30,213 httpx INFO HTTP Request: POST http://127.0.0.1:18092/grants "HTTP/1.1 200 OK"
+2026-12-07 12:15:30,425 httpx INFO HTTP Request: POST http://127.0.0.1:18092/grants "HTTP/1.1 200 OK"
+2026-12-07 12:15:30,426 httpx INFO HTTP Request: POST http://127.0.0.1:18092/grants "HTTP/1.1 200 OK"
+2026-12-07 12:15:35,066 httpx INFO HTTP Request: POST http://127.0.0.1:18092/grants "HTTP/1.1 200 OK"
+2026-12-07 12:15:35,067 httpx INFO HTTP Request: POST http://127.0.0.1:18092/grants "HTTP/1.1 200 OK"
+2026-12-07 12:15:35,070 httpx INFO HTTP Request: POST http://127.0.0.1:18092/grants "HTTP/1.1 200 OK"
+2026-12-07 12:15:35,072 httpx INFO HTTP Request: POST http://127.0.0.1:18092/grants "HTTP/1.1 200 OK"
+2026-12-07 12:15:35,073 httpx INFO HTTP Request: POST http://127.0.0.1:18092/grants "HTTP/1.1 200 OK"
+2026-12-07 12:15:43,327 httpx INFO HTTP Request: POST http://127.0.0.1:18092/grants "HTTP/1.1 200 OK"
+2026-12-07 12:15:43,931 psycopg.pool WARNING error connecting in 'dispatcher': connection failed: connection to server at "127.0.0.1", port 55442 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+2026-12-07 12:15:43,932 psycopg.pool WARNING error connecting in 'dispatcher': connection failed: connection to server at "127.0.0.1", port 55442 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+2026-12-07 12:15:44,870 psycopg.pool WARNING error connecting in 'dispatcher': connection failed: connection to server at "127.0.0.1", port 55442 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+2026-12-07 12:15:44,923 psycopg.pool WARNING error connecting in 'dispatcher': connection failed: connection to server at "127.0.0.1", port 55442 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+2026-12-07 12:15:44,965 psycopg.pool WARNING error connecting in 'dispatcher': connection failed: connection to server at "127.0.0.1", port 55442 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+2026-12-07 12:15:45,931 dispatcher WARNING claim failed: couldn't get a connection after 2.00 sec
+2026-12-07 12:15:47,134 dispatcher INFO dispatcher stopped (lost leases: 0, unrecorded results: 0)

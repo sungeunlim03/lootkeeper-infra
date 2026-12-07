@@ -9,12 +9,14 @@
 #                (이 명령은 정책 내용까지만 확인한다. 실제 차단은 대기열 증가·지급 재시도 지표로 따로 확인)
 #   net-restore  통신 복구 (k8s/netpol.yaml 다시 적용)
 #   resend <주문번호>  같은 결제 알림을 한 번 더 보냄 (shop Pod 안에서만 가능) → receiver 가 duplicate 로 받아야 함
+#   ledger [사용자ID]  상점(모의 결제사) 발송 기록을 JSON Lines 로 표준 출력에 (shop Pod 안에서만 가능, 바꾸는 것 없음)
+#                → 대조 Job 입력. 예: ... fault.sh ledger s1_test > ledger.jsonl
 #   status       item-server·NetworkPolicy·대기열 상태
 #
 # 명령마다 바꾼 시각(UTC·KST)을 찍는다 → 장애 타임라인과 Grafana 그래프를 맞춰 보기 위해
 # 각 명령은 결과(Pod 수, 정책 내용, rollout)를 확인한 뒤에만 완료를 찍고, 실패하면 종료 코드 1
 set -euo pipefail
-CMD="${1:?명령 필요: item-stop | item-start | net-cut | net-restore | resend <주문번호> | status}"
+CMD="${1:?명령 필요: item-stop | item-start | net-cut | net-restore | resend <주문번호> | ledger [사용자ID] | status}"
 : "${CTRL:?CTRL(컨트롤 노드 IP) 환경 변수가 필요합니다}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 "cloud@$CTRL")
@@ -55,6 +57,14 @@ case "$CMD" in
     [[ "$ID" =~ ^shop_[0-9a-f]{20}$ ]] || { echo "중단: 주문번호 형식은 shop_ + 16진수 20자"; exit 1; }
     stamp "같은 결제 알림 재전송: $ID"
     remote "kubectl -n shop exec deploy/shop -- python -c \"import urllib.request;r=urllib.request.Request('http://127.0.0.1:8080/admin/resend/$ID',method='POST');print(urllib.request.urlopen(r).read().decode())\"" ;;
+  ledger)
+    U="${2:-}"
+    Q=""
+    if [ -n "$U" ]; then
+      [[ "$U" =~ ^[A-Za-z0-9_-]{3,32}$ ]] || { echo "중단: 사용자 ID 는 영문·숫자·_- 3~32자" >&2; exit 1; }
+      Q="?user_id=$U"
+    fi
+    remote "kubectl -n shop exec deploy/shop -- python -c \"import sys,urllib.request;sys.stdout.write(urllib.request.urlopen('http://127.0.0.1:8080/admin/ledger$Q').read().decode())\"" ;;
   status)
     stamp "상태"
     remote "kubectl -n game get deploy item-server; kubectl -n game get pods -l app=item-server -o wide; kubectl -n game get networkpolicy -L lk-demo"

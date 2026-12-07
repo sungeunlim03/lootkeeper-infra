@@ -31,6 +31,24 @@ t "F9 net-restore 정상"            0 net-restore FT_X=1
 cp "$R/k8s/demo/netpol-cut.yaml" "$FT/policy"
 t "F10 net-restore apply 실패"     1 net-restore FT_APPLY_FAIL=1
 t "F11 net-restore 반영 안 됨"      1 net-restore FT_APPLY_NOOP=1
+tl() {  # ledger: 종료 코드와 함께 표준 출력이 JSON 줄만인지, 원격에 넘긴 주소가 맞는지 본다
+  local name="$1" want="$2" user="$3" want_q="$4"; shift 4
+  rm -f "$FT/last_exec"
+  out=$(env "$@" bash "$R/tests/demo/fault.sh" ledger $user 2>/dev/null); rc=$?
+  ok=1
+  [ "$rc" = "$want" ] || ok=0
+  if [ "$want" = 0 ]; then
+    echo "$out" | python3 -c 'import json,sys; [json.loads(l) for l in sys.stdin if l.strip()]' 2>/dev/null || ok=0
+    grep -qF "admin/ledger$want_q'" "$FT/last_exec" 2>/dev/null || ok=0
+  fi
+  total=$((total+1)); if [ "$ok" = 1 ]; then r=통과; pass=$((pass+1)); else r=실패; fi
+  echo "[$r] $name rc=$rc (기대 $want)"
+  echo "| $name | $want | $r (rc=$rc) | $(echo "$out" | tail -1 | cut -c1-60 | sed 's/|/\\|/g') |" >> "$OUT/report.md"
+}
+tl "F12 ledger 전체"                0 ""        ""                FT_X=1
+tl "F13 ledger 사용자 지정"          0 "s1_test" "?user_id=s1_test" FT_X=1
+tl "F14 ledger 잘못된 사용자 ID"     1 "a;rm"    ""                FT_X=1
+tl "F15 ledger Pod 안 호출 실패"     1 "s1_test" ""                FT_EXEC_FAIL=1
 echo; echo "결과: $pass/$total 통과 ($OUT/report.md)"
 { echo; echo "결과: $pass/$total 통과"; } >> "$OUT/report.md"
 rm -rf "$FT"

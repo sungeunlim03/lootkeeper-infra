@@ -14,6 +14,8 @@
 - 사용자 인증·실제 결제는 없다. 상품·수량·사용자 ID 형식과 초당 구매 수만 제한한다.
 - /admin/resend 는 같은 결제 알림을 다시 보내 "중복 지급이 없는지" 보여 주는 운영자 기능.
   Pod 안(127.0.0.1)에서 온 요청만 받는다 (kubectl exec 로 호출, tests/demo/fault.sh resend).
+- /admin/ledger 는 결제사 발송 기록(주문별 사용자·상품·수량·접수 여부)을 JSON Lines 로 꺼내는 운영자 기능.
+  대조 Job(tests/tools/reconcile.py)의 입력 형식과 같아서 시연 주문을 주문 ID별로 대조할 수 있다. 역시 127.0.0.1 만.
 """
 import json
 import logging
@@ -23,6 +25,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from typing import Optional
 
 import httpx
 from fastapi import FastAPI, Request
@@ -98,6 +101,7 @@ def _send_once(order):
         if code is not None and 200 <= code < 300:
             if not order["acked"]:
                 order["acked"] = True
+                order["acked_at"] = time.time()
                 ACK_SECONDS.observe(time.time() - order["created"])
             SENDS.labels("ack").inc()
         elif code in (400, 401, 409):
@@ -181,7 +185,7 @@ async def purchase(request: Request):
         order_id = f"shop_{uuid.uuid4().hex[:20]}"
         order = {"event": {"event_id": order_id, "game_id": GAME_ID, "user_id": user, "item_id": item, "qty": qty},
                  "created": now, "acked": False, "fatal": False, "send_attempts": 0, "last_send": 0.0,
-                 "last_error": None, "backoff": 1.0}
+                 "last_error": None, "backoff": 1.0, "acked_at": None}
         _orders[order_id] = order
     PURCHASES.labels("accepted").inc()
     # 첫 발송은 바로 한다. 실패해도 구매(결제)는 끝난 것이고, 재시도 스레드가 계속 보낸다.
@@ -241,10 +245,33 @@ def inventory(user_id: str):
     return r.json()
 
 
+def _from_pod(request):
+    """운영자 기능은 Pod 안(kubectl exec)에서 온 요청만. lb·NodePort 를 거친 요청은 127.0.0.1 이 아니다."""
+    return request.client is not None and request.client.host == "127.0.0.1"
+
+
+@app.get("/admin/ledger")
+def ledger(request: Request, user_id: Optional[str] = None):
+    """발송 기록을 주문 시각 순 JSON Lines 로. user_id 를 주면 그 사용자 주문만.
+    acked = receiver 가 2xx 로 접수했는지. 대조는 접수된 주문을 events·grants·inventory 와 주문 ID별로 비교한다."""
+    if not _from_pod(request):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    if user_id is not None and not USER_RE.match(user_id):
+        return JSONResponse({"error": "사용자 ID 형식"}, status_code=400)
+    with _lock:
+        rows = [{**o["event"], "acked": o["acked"], "fatal": o["fatal"], "attempts": o["send_attempts"],
+                 "last_error": o["last_error"], "created_at": round(o["created"], 3),
+                 "acked_at": round(o["acked_at"], 3) if o["acked_at"] else None}
+                for o in _orders.values() if user_id is None or o["event"]["user_id"] == user_id]
+    rows.sort(key=lambda r: r["created_at"])
+    body = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    return Response(body, media_type="application/x-ndjson")
+
+
 @app.post("/admin/resend/{order_id}")
 def resend(order_id: str, request: Request):
     """같은 결제 알림(같은 event_id·내용)을 한 번 더 보낸다. Pod 안에서 온 요청만."""
-    if request.client is None or request.client.host != "127.0.0.1":
+    if not _from_pod(request):
         return JSONResponse({"error": "not found"}, status_code=404)
     with _lock:
         order = _orders.get(order_id)

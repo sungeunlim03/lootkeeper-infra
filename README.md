@@ -39,8 +39,24 @@
 | 여행 상점 (시연용 게임 상점 + 지급 추적) | `https://<LB>/shop/` | 게임 이용자: 아이템 구매 → 접수 → 지급 대기 → 지급 완료, 내 인벤토리 |
 | 운영 대시보드 (Grafana) | `https://<LB>/grafana/` (admin, 비밀번호는 `secrets/grafana.env`) | 운영자: 지급 대기열·처리량·지연, 웹훅 오류율 |
 
-장애는 화면이 아니라 운영자 명령으로 만든다: `CTRL=<컨트롤 노드 IP> bash tests/demo/fault.sh item-stop | item-start | net-cut | net-restore | resend <주문번호> | status`.
+장애는 화면이 아니라 운영자 명령으로 만든다: `CTRL=<컨트롤 노드 IP> bash tests/demo/fault.sh item-stop | item-start | net-cut | net-restore | resend <주문번호> | ledger [사용자ID] | status`.
+`ledger` 는 상점(모의 결제사)의 발송 기록을 JSON Lines 로 꺼낸다 (shop Pod 안 127.0.0.1 에서만 받는 운영자 기능). 대조 Job 의 입력 형식과 같다.
 브라우저는 시험용 CA 를 모르므로 경고가 뜬다. 시연 PC 에서만 `secrets/tls/ca.crt` 를 신뢰하도록 추가하거나 경고를 확인하고 연다.
+
+## 장애 시험
+
+`tests/cloud/faultrun.py` (사용자 PC, python3 표준 라이브러리만). `--apply` 를 빼면 plan(읽기 전용 사전 확인 + 할 일)만 보여 준다.
+
+| 명령 | 하는 일 |
+|---|---|
+| `python3 tests/cloud/faultrun.py bulk --fault item` | 모의 결제사가 300건을 초당 10건으로 보내는 도중 item-server 중단 → 대기열·재시도 확인 → 복구 → 전부 지급·대조 |
+| `python3 tests/cloud/faultrun.py bulk --fault net` | dispatcher → item-server 통신만 차단(NetworkPolicy) → 실제 전달 실패(지급 멈춤·대기열·재시도)로 판정 → 복구 → 전부 지급·대조 |
+| `python3 tests/cloud/faultrun.py s1 --user <새 ID> --expect 3` | S1 시연 진행: item-stop → 사람이 상점에서 구매 → 복구 → 주문별 지급 시각·대조. 단계마다 Enter, 캡처는 사람이 |
+| `python3 tests/cloud/faultrun.py shop-reconcile --user <ID> --expect N` | 상점 발송 기록으로 그 사용자 주문을 주문 ID별로 대조 (장애 없음) |
+
+- 판정은 장애 명령의 출력이 아니라 실제로 보이는 것으로 한다: 장애 동안 지급 완료 수가 멈췄는지, 대기열이 미지급분만큼 늘었는지, 재시도 지표가 늘었는지, 복구 후 전부 지급되고 대조가 일치하는지
+- 발송 도중 장애는 발송 준비를 끝내고 이번 시험분이 실제로 지급되는 것을 본 뒤에 넣는다. 이전 발송이 남아 있으면 시작하지 않는다
+- 발송이 제한 시간(기본 N/속도 + 240초)을 넘기거나 오류·Ctrl-C 가 나면, 이번 발송을 끄고(꺼진 것 확인) 복구 명령을 한 번 실행한 뒤 실패로 끝난다. 결과는 `tests/cloud/results/<RUN_ID>/report.md`
 
 ## 처음부터 구축하는 순서
 
@@ -70,6 +86,7 @@
 | 19 | `bash config/lb/setup-lb.sh <LB> "<워커 3대>" --apply` | lb 에 `/shop/`·`/grafana/` 경로 추가 (10과 같은 스크립트, 16·18 뒤에 다시 실행) |
 | 20 | `VIA=lb bash tests/cloud/e2e_roundtrip.sh 100` | 정상 흐름 100건 대조 (https, 시험용 CA 로 검증) |
 
+- 15·16 을 다시 실행할 때(이미지 교체 등)는 먼저 `bash k8s/deploy.sh plan` 으로 바뀔 내용(kubectl diff)을 확인한다
 - 6 → 7 → 8 순서를 지킨다: 인증서가 바뀐 뒤에 검증을 켜고, 모두 TLS 로 붙은 뒤에 평문을 막아야 접속이 끊기지 않는다.
 - 7·8 은 복제가 다시 붙는 동안 동기 복제 쓰기가 잠시 멈출 수 있다 (스크립트가 대기 시간을 잰다). 접수가 적은 때 실행한다.
 - 읽기 전용 상태 확인: `bash config/db/setup-db-tls.sh status <DB1> <DB2>`
