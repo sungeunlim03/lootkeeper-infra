@@ -62,3 +62,13 @@ shop Pod 안 /admin/ledger 로 발송 기록 1건: shop_824dc0e3a44a4e27af4d ack
 - 단일 실행 결과이며 반복 실행 분포는 아직 없다
 - 결과 폴더의 report.md 는 실행 당시 판으로 자동 생성돼 첫 확인 이름이 "(장애 중에도 접수는 됨)"이고 시간이 정수로 반올림돼 있다.
   위 값은 같은 폴더 obs.json·polls.tsv 에서 다시 계산한 값이다 (진행기는 이후 판에서 이름·소수 한 자리로 고침)
+
+## 6. 원격 발송 중지 경로 확인 (일부러 시간 초과, tests/cloud/results/bi-1207-160653)
+실행: faultrun.py bulk --fault item --count 60 --rate 1 --fault-after 0 --send-timeout 15 --apply (커밋 b5ddade)
+16:07:01 item-stop 명령 → 16:07:14 중단 확인 → 발송 시작(초당 1건)
+16:07:31 시간 초과(제한 15초, 조회 간격 2초) → 이번 실행의 발송 중지 시도
+16:07:32 발송 중지 확인 (k6 VM 에 이번 접두어의 발송 프로세스 없음)
+16:07:33 자동 복구 item-start → 16:07:43 성공. 진행기 종료: "중단: 발송이 15초 안에 끝나지 않음" (의도한 실패, 종료 코드 2)
+따로 확인: k6 VM pgrep 'mock_provider[.]py' → 없음(pgrep_exit=1), item-server 2/2 Ready
+발송 중지 뒤 DB 전체 건수 1219 그대로(새 접수 없음). 이 실행에서 접수된 17건은 복구 후 모두 지급(대기 0, dead 0)
+범위: ssh 가 살아 있는 시간 초과 경우. ssh 연결만 끊긴 경우는 로컬 R13 까지만 확인
