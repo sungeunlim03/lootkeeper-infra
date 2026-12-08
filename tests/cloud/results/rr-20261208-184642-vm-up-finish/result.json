@@ -1,0 +1,6 @@
+{
+  "p1_seconds": 99.0,
+  "apply_seconds": 22.0,
+  "ssh_wait_seconds": 19.0,
+  "cloud_init_seconds": 58.0
+}

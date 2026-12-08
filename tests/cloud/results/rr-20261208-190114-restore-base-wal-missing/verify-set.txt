@@ -1,0 +1,7 @@
+SET_NG 해시가 다르거나 파일이 없음 (1587개 중)
+  sha256sum: base/20261207-155304/pg_wal/000000010000000000000005: No such file or directory
+  base/20261207-155304/pg_wal/000000010000000000000005: FAILED open or read
+  sha256sum: WARNING: 1 listed file could not be read
+SET_NG 파일 목록이 manifest 와 다름 (여분 또는 누락)
+  1580d1579
+  < base/20261207-155304/pg_wal/000000010000000000000005

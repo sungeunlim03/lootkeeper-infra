@@ -164,3 +164,17 @@ diff 오류(종료 코드 2 이상)를 실패로 끝내는지, IMAGE 형식이 �
 - `bash tests/ci/check_prom_rules.sh`: 위 검사 + promtool 규칙 문법 검사·단위 시험(`tests/ci/prom_rules_test.yml`). promtool 은 승인 목록의
   Prometheus 이미지를 docker 로 실행 (이미 설치한 promtool 은 `PROMTOOL=promtool`). 가짜 promtool 로 실패 전달(시험 실패·규칙 0개)만 로컬 확인
 - CI 가 예전 규칙을 실제로 잡는지는 `bash tests/ci/ci-mutation.sh m7-prom-queue m8-prom-p95 m9-prom-itemup m10-dash-ref` 로 확인
+
+## 백업·복원 도구 시험 (12/8 추가)
+복원 진행기(`tests/cloud/restoretest.py`)의 판정 코드와 복원 도구(`config/db/restore-backup.sh`)를 실제 PostgreSQL 16 으로 시험한다.
+ssh·terraform 대신 이 호스트에서 도구를 직접 실행하고, 전송만 로컬 복사로 바꾼다. `ss` 가 없는 환경이라 "5432 가 loopback 에만 열림" 확인은 시험용 대역으로 대체한다(클라우드에서는 실제 ss).
+
+```bash
+python3 tests/local/test_restoretest.py
+```
+
+| 묶음 | 확인할 결과 |
+|---|---|
+| U1~U8 | 출력 해석, 표 내용 비교(일치/불일치/비교 불가), 표식 비교·통과 조건, plan 대상 검사, IP 가리기, 고장 주입 판정 |
+| V1~V3 | 임시 VM 확인 단계: 하나라도 실패하면 P1 을 기록하지 않음, --p1-split 형식 검사 |
+| E1~E7 | 정상 복원 통과, plan 은 아무것도 바꾸지 않음, 고장 주입 5종을 잡음, 항상 통과하는 고장 난 검증 도구는 "잘못 통과함"으로 실패, 내용 불일치·비교 불가는 통과 아님, 틀린 역할은 거부하고 복원본 그대로, 표식이 이상하면 통과 아님 |

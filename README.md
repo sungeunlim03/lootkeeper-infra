@@ -58,6 +58,27 @@
 - 발송 도중 장애는 발송 준비를 끝내고 이번 시험분이 실제로 지급되는 것을 본 뒤에 넣는다. 이전 발송이 남아 있으면 시작하지 않는다
 - 발송이 제한 시간(기본 N/속도 + 240초)을 넘기거나 오류·Ctrl-C 가 나면, 이번 발송을 끄고(꺼진 것 확인) 복구 명령을 한 번 실행한 뒤 실패로 끝난다. 결과는 `tests/cloud/results/<RUN_ID>/report.md`
 
+## 백업·복원 시험
+
+"WAL 수신을 멈춰 백업 자료의 시점을 고정하고, 그 자료만으로 별도 VM 에 복원하는 시험"이다. 운영 DB 장애 재현이 아니며, 지속 백업은 운영하지 않는다(시험 뒤 정리).
+결과: `evidence/12-08_백업복원_RPO_RTO.txt` (RTO 는 DB 복원 완료까지, 서비스 재개는 범위 밖).
+
+| 순서 | 명령 | 하는 일 |
+|---|---|---|
+| 1 | `bash config/db/setup-backup.sh install <DB1> <DB2> --apply` | db-1 슬롯 lk_backup·max_slot_wal_keep_size, db-2 수신기 서비스(pg_receivewal --synchronous, async) |
+| 2 | `bash config/db/setup-backup.sh base <DB1> <DB2> --apply` | db-2 에서 기준 백업(pg_basebackup -X stream) → pg_verifybackup → WAL 연속성(backup_check.py) |
+| 3 | `python3 tests/cloud/restoretest.py probe-setup --apply` | db-1 에 표식 표 backup_probe.marks |
+| 4 | `python3 tests/cloud/restoretest.py vm-up --apply` | 임시 VM 1대 (`restore_test_vm=true`, 저장한 plan 이 그 1대 생성뿐인지 확인한 뒤 적용) |
+| 5 | `python3 tests/cloud/restoretest.py capture --apply` | 표식 기록 → 수신기 정지 → 기록기 정지 → `setup-backup.sh seal` (파일 목록·sha256 고정) |
+| 6 | `python3 tests/cloud/restoretest.py restore --apply` | 전송·검증·복원·확인(P2a~P4), 표식·표 내용 해시를 db-1 값과 비교 |
+| 7 | `python3 tests/cloud/restoretest.py restore --inject <방식> --apply` | 고장 주입(corrupt, base-wal-missing, partial-missing, tail-wal-missing, sync-leftover) → 해당 확인이 잡는지 |
+| 8 | `python3 tests/cloud/restoretest.py guard-test --include-prod-guard --apply` | 복원 도구가 운영 VM·틀린 역할을 거부하는지 (운영 VM 에는 읽기 전용 guard 단계만) |
+| 9 | `vm-down` → `setup-backup.sh remove` → `probe-teardown` → `setup-backup.sh purge` | 임시 VM·수신기·슬롯·설정·표식 DB·백업 파일 정리 |
+
+- 모든 명령은 `--apply` 없이 먼저 실행해 plan 을 본다. 복원 도구(`config/db/restore-backup.sh`)는 역할 파일이 restore 이고 주소가 운영 VM 이 아닐 때만 지우는 단계를 진행한다
+- 백업 파일에는 실제 데이터와 역할 비밀번호 해시가 들어 있다. 저장소·증빙에 넣지 않고, 시험 뒤 purge 로 지운다
+- 로컬 시험: `python3 tests/local/test_restoretest.py` (Linux·PostgreSQL 16·root 필요, Mac 에서는 단위 시험만 가능)
+
 ## 처음부터 구축하는 순서
 
 사용자 PC(VPN 연결)에서 실행한다. 바꾸는 스크립트는 인자 없이 실행하면 바꿀 내용만 보여 주고(plan), `--apply` 를 붙여야 적용하며, 적용 뒤 자동 판정한다.

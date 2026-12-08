@@ -1,0 +1,8 @@
+SET_NG 해시가 다르거나 파일이 없음 (1587개 중)
+  sha256sum: wal/000000010000000000000006: No such file or directory
+  wal/000000010000000000000006: FAILED open or read
+  sha256sum: wal/000000010000000000000007.partial: No such file or directory
+SET_NG 파일 목록이 manifest 와 다름 (여분 또는 누락)
+  1586,1587d1585
+  < wal/000000010000000000000006
+  < wal/000000010000000000000007.partial

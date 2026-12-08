@@ -49,6 +49,9 @@ build/
 # ===== 부하 테스트 원본 결과 (요약본만 커밋) =====
 tests/load/results/raw/
 
+# ===== 복원 시험 진행기의 실행용 상태 (증빙 아님) =====
+tests/cloud/results/.rr-current.json
+
 # ===== OS·편집기 =====
 .DS_Store
 Thumbs.db

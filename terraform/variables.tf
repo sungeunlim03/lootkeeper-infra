@@ -98,3 +98,10 @@ variable "vm_root_disk_gb" {
   type        = number
   default     = 20
 }
+
+# ----- 백업·복원 시험용 임시 VM -----
+variable "restore_test_vm" {
+  description = "true 이면 백업 복원 시험용 임시 VM(Small 1대)을 만든다. 시험이 끝나면 false 로 되돌려 지운다 (vCPU 한도가 빠듯함)"
+  type        = bool
+  default     = false
+}

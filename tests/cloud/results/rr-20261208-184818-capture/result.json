@@ -1,0 +1,31 @@
+{
+  "base": "20261207-155304",
+  "manifest": "/var/backups/lootkeeper-pg/freeze-20261208-094915.sha256",
+  "src_marks": {
+    "count": 31,
+    "max": 31,
+    "min": 1,
+    "contiguous": true,
+    "epoch": 1796723335.165787
+  },
+  "src_hash_before": {
+    "lootkeeper.events": "1522 c77db266337ef98ac633f8729a45b6e1",
+    "gamedb.grants": "1522 885d33cb9aefddd252e901e0b0204f99",
+    "gamedb.inventory": "1069 fab88a1ebd992c47545a69fa3a84324d"
+  },
+  "src_hash_after_seal": {
+    "lootkeeper.events": "1522 c77db266337ef98ac633f8729a45b6e1",
+    "gamedb.grants": "1522 885d33cb9aefddd252e901e0b0204f99",
+    "gamedb.inventory": "1069 fab88a1ebd992c47545a69fa3a84324d"
+  },
+  "recv_stop_epoch": 1796723334.909,
+  "writer_stop_epoch": 1796723335.441,
+  "procedure_gap_seconds_mac": 1.63,
+  "lag_samples": [
+    "00:00:00.006102 / 0",
+    "00:00:00.007208 / 0",
+    "00:00:00.006595 / 0",
+    "00:00:00.007583 / 0",
+    "00:00:00.006529 / 0"
+  ]
+}

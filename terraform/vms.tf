@@ -34,3 +34,26 @@ resource "cloudstack_instance" "vm" {
     ssh_public_key = local.ssh_public_key
   })
 }
+
+# 백업 복원 시험용 임시 VM: restore_test_vm = true 일 때만 존재한다 (Small, 같은 템플릿).
+# 시험이 끝나면 false 로 되돌려 지운다. 운영 VM(db-1, db-2)과 이름·역할 파일이 달라
+# 복원 스크립트가 역할 파일(restore)로 대상을 확인할 수 있다.
+resource "cloudstack_instance" "restore" {
+  count = var.restore_test_vm ? 1 : 0
+
+  name             = "lk-${var.name_prefix}-restore"
+  display_name     = "lk-${var.name_prefix}-restore"
+  service_offering = data.cloudstack_service_offering.small.id
+  network_id       = var.shared_network_id
+  template         = data.cloudstack_template.ubuntu.id
+  zone             = data.cloudstack_zone.dku.name
+  root_disk_size   = var.vm_root_disk_gb
+  keypair          = cloudstack_ssh_keypair.main.name
+  expunge          = true # 삭제 시 볼륨까지 지워 한도를 돌려받는다
+
+  user_data = templatefile("${path.module}/templates/vm-cloud-init.tftpl", {
+    role           = "restore"
+    packages       = ["postgresql", "postgresql-contrib"]
+    ssh_public_key = local.ssh_public_key
+  })
+}

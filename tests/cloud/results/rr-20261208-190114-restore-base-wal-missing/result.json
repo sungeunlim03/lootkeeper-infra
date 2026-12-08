@@ -1,0 +1,38 @@
+{
+  "steps": {
+    "p2a": 75.78,
+    "p2b": 0.7,
+    "verify-set": {
+      "ok": false
+    },
+    "p3_mac": 4.88,
+    "p4": 3.88,
+    "check": {
+      "WRITE_OK": "yes"
+    }
+  },
+  "checks": {
+    "IN_RECOVERY": "f",
+    "WRITE_OK": "yes",
+    "STANDBY_SIGNAL": "absent",
+    "PRIMARY_CONNINFO": "empty",
+    "LISTEN": "loopback-only",
+    "REACH_DB1": "blocked"
+  },
+  "marks_restored": {
+    "count": 30,
+    "max": 30,
+    "min": 1,
+    "contiguous": true,
+    "epoch": 1796723334.11035
+  },
+  "rpo": {
+    "lost_markers": 1,
+    "lost_seconds_db1_clock": 1.055,
+    "note": "표식 번호 차이와 db-1 시계 값 차이. 번호 차이는 '잃은 초'가 아니라 잃은 표식 수"
+  },
+  "hash_verdict": "일치",
+  "rto_a_seconds": 85.2,
+  "inject": "base-wal-missing",
+  "pass": true
+}

@@ -1,0 +1,31 @@
+{
+  "steps": {
+    "p2a": 65.21,
+    "p2b": 0.6,
+    "verify-set": {
+      "ok": false
+    },
+    "p3_mac": 4.76,
+    "p4": 3.86,
+    "check": {
+      "WRITE_OK": "yes"
+    }
+  },
+  "checks": {
+    "IN_RECOVERY": "f",
+    "WRITE_OK": "yes",
+    "STANDBY_SIGNAL": "absent",
+    "PRIMARY_CONNINFO": "empty",
+    "LISTEN": "loopback-only",
+    "REACH_DB1": "blocked"
+  },
+  "marks_restored": null,
+  "rpo": {
+    "lost_markers": null,
+    "note": "복원본에 표식 표가 없음"
+  },
+  "hash_verdict": "일치",
+  "rto_a_seconds": 74.4,
+  "inject": "tail-wal-missing",
+  "pass": true
+}

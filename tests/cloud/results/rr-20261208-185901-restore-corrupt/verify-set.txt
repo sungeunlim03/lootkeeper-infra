@@ -1,0 +1,3 @@
+SET_NG 해시가 다르거나 파일이 없음 (1587개 중)
+  base/20261207-155304/base/1/112: FAILED
+  sha256sum: WARNING: 1 computed checksum did NOT match
