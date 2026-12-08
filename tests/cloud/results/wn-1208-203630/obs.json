@@ -1,0 +1,185 @@
+{
+  "mode": "node",
+  "node": "lk-32233761-node-1a237f633e8",
+  "n": 1200,
+  "rate": 10.0,
+  "fault_after": 8.0,
+  "ready_limit": 600.0,
+  "send_timeout": 360.0,
+  "pre": {
+    "queue": {
+      "counts": {
+        "pending": 0,
+        "in_flight": 0,
+        "delivered": 1622,
+        "dead": 0
+      },
+      "oldest_waiting_seconds": 0.0
+    },
+    "retry_total": 533.0,
+    "item_ready": 2,
+    "ready": {
+      "receiver": 2,
+      "dispatcher": 2,
+      "status-api": 2,
+      "item-server": 2
+    },
+    "boot_id": "b783f9f7-aa2f-4669-8e47-039392c3d942",
+    "on_node": [
+      {
+        "app": "dispatcher",
+        "name": "dispatcher-7fbfc77c5b-hrpqt",
+        "restarts": 0
+      },
+      {
+        "app": "receiver",
+        "name": "receiver-75888c985f-j49d9",
+        "restarts": 0
+      },
+      {
+        "app": "status-api",
+        "name": "status-api-7b4c98cb68-cdjpv",
+        "restarts": 0
+      },
+      {
+        "app": "item-server",
+        "name": "item-server-7c8c4466cd-r6tqf",
+        "restarts": 0
+      }
+    ],
+    "nodes": {
+      "lk-32233761-control-1a237f56e84": "True",
+      "lk-32233761-node-1a237f5d87d": "True",
+      "lk-32233761-node-1a237f633e8": "True",
+      "lk-32233761-node-1a237f699ed": "True"
+    }
+  },
+  "status_query_failures": 1,
+  "t_send_start": 1796729802.076322,
+  "fault_output": "",
+  "t_fault": 1796729810.9562821,
+  "q_fault": {
+    "counts": {
+      "pending": 0,
+      "in_flight": 1,
+      "delivered": 1705,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 0.030968
+  },
+  "t_notready": null,
+  "t_ready_again": null,
+  "t_full": 1796729833.335998,
+  "t_send_end": 1796729924.172302,
+  "boot_after": "3433a375-7888-436a-bb5d-2792e762456f",
+  "min_ready": {
+    "receiver": 1,
+    "dispatcher": 1,
+    "status-api": 1,
+    "item-server": 1
+  },
+  "degraded_polls": 15,
+  "delivered_during_fault": 586,
+  "send": {
+    "prefix": "wwn1208203630",
+    "sent_events": 1200,
+    "acked": 1200,
+    "not_acked": 0,
+    "requests": 1201,
+    "send_seconds": 119.95,
+    "rate": 10.0,
+    "started_at": 1796729802.714,
+    "ended_at": 1796729922.664,
+    "latency_p95_ms": 31.1
+  },
+  "ledger_stats": {
+    "events": 1200,
+    "acked": 1200,
+    "retried_events": 1,
+    "max_attempts": 2
+  },
+  "on_node_after": [
+    {
+      "app": "dispatcher",
+      "name": "dispatcher-7fbfc77c5b-hrpqt",
+      "restarts": 1
+    },
+    {
+      "app": "receiver",
+      "name": "receiver-75888c985f-j49d9",
+      "restarts": 1
+    },
+    {
+      "app": "status-api",
+      "name": "status-api-7b4c98cb68-cdjpv",
+      "restarts": 1
+    },
+    {
+      "app": "item-server",
+      "name": "item-server-7c8c4466cd-r6tqf",
+      "restarts": 1
+    }
+  ],
+  "ready_end": {
+    "receiver": 2,
+    "dispatcher": 2,
+    "status-api": 2,
+    "item-server": 2
+  },
+  "retry_end": 285.0,
+  "t_drained": 1796729927.146042,
+  "drained": true,
+  "q_end": {
+    "counts": {
+      "pending": 0,
+      "in_flight": 0,
+      "delivered": 2822,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 0.0
+  },
+  "lb": {
+    "webhook_requests": 1201,
+    "client_status": {
+      "200": 1200,
+      "502": 1
+    },
+    "retried_to_other_node": 8,
+    "worker_tries": 246,
+    "worker_failed": 5,
+    "worker_fail_span_lb_clock": 37.0
+  },
+  "reconcile_rc": 0,
+  "reconcile": {
+    "ledger_events": 1200,
+    "acked_by_receiver": 1200,
+    "not_acked": 0,
+    "stored_events": 1200,
+    "acked_but_missing_in_events": [],
+    "event_field_mismatch": [],
+    "delivered": 1200,
+    "not_delivered": [],
+    "granted": 1200,
+    "acked_but_not_granted": [],
+    "grant_field_mismatch": [],
+    "status_counts": {
+      "delivered": 1200
+    },
+    "max_attempts": 3,
+    "events_with_retries": 14,
+    "inventory_mismatch": [],
+    "ok": true,
+    "expectation": {
+      "target": 1200,
+      "counts": {
+        "ledger_events": 1200,
+        "acked_by_receiver": 1200,
+        "stored_events": 1200,
+        "delivered": 1200,
+        "granted": 1200
+      },
+      "mismatch": {},
+      "ok": true
+    }
+  }
+}

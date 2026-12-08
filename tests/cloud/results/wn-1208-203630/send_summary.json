@@ -1,0 +1,12 @@
+{
+  "prefix": "wwn1208203630",
+  "sent_events": 1200,
+  "acked": 1200,
+  "not_acked": 0,
+  "requests": 1201,
+  "send_seconds": 119.95,
+  "rate": 10.0,
+  "started_at": 1796729802.714,
+  "ended_at": 1796729922.664,
+  "latency_p95_ms": 31.1
+}

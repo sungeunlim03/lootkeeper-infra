@@ -52,6 +52,7 @@
 | `python3 tests/cloud/faultrun.py bulk --fault item` | 모의 결제사가 300건을 초당 10건으로 보내는 도중 item-server 중단 → 대기열·재시도 확인 → 복구 → 전부 지급·대조 |
 | `python3 tests/cloud/faultrun.py bulk --fault net` | dispatcher → item-server 통신만 차단(NetworkPolicy) → 실제 전달 실패(지급 멈춤·대기열·재시도)로 판정 → 복구 → 전부 지급·대조 |
 | `python3 tests/cloud/faultrun.py s1 --user <새 ID> --expect 3` | S1 시연 진행: item-stop → 사람이 상점에서 구매 → 복구 → 주문별 지급 시각·대조. 단계마다 Enter, 캡처는 사람이 |
+| `python3 tests/cloud/faultrun.py node --node <워커 노드 이름>` | 워커 1대 장애: 결제 알림 1200건 발송 도중 대상 워커 재부팅(hostname 확인 뒤) → 노드·앱 Ready·대기열 2초 기록 → 새 boot_id 와 대상 노드 앱 재시작 뒤 2/2 복귀 확인 → 전부 지급·대조. 워커 ssh 는 지문을 두 경로로 맞춰 기록한 호스트 키(`/tmp/lk-worker-known-hosts`)로만 |
 | `python3 tests/cloud/faultrun.py shop-reconcile --user <ID> --expect N` | 상점 발송 기록으로 그 사용자 주문을 주문 ID별로 대조 (장애 없음) |
 
 - 판정은 장애 명령의 출력이 아니라 실제로 보이는 것으로 한다: 장애 동안 지급 완료 수가 멈췄는지, 대기열이 미지급분만큼 늘었는지, 재시도 지표가 늘었는지, 복구 후 전부 지급되고 대조가 일치하는지

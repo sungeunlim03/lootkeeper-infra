@@ -10,6 +10,10 @@
   s1    --user <새 ID> --expect <건수>
                            S1 시연 진행: item-stop → (사람이 상점에서 구매) → 대기 확인 → item-start → 전부 지급 → 대조.
                            단계마다 Enter 로 넘어가고, 시각·대기열·재시도 지표를 기록한다 (캡처는 사람이 한다)
+  node  --node <워커 노드 이름>
+                           워커 1대 장애: 발송 도중 대상 워커를 재부팅(sudo systemctl reboot)하고, 노드·앱 Pod 상태와 대기열을
+                           2초마다 기록. 재부팅 확인(boot_id 바뀜)·노드 Ready·앱 각 2/2 로 돌아오면 전부 지급 → 대조.
+                           복구 명령은 없다(노드가 스스로 돌아옴). 돌아오지 않으면 멈추고 할 일을 알려 준다
   shop-reconcile --user <ID> --expect <건수>
                            상점 발송 기록(shop /admin/ledger)으로 그 사용자의 주문을 주문 ID별로 대조 (장애 없음)
 
@@ -30,6 +34,7 @@ import re
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -40,6 +45,10 @@ ROOT = Path(__file__).resolve().parents[2]
 USER_RE = re.compile(r"^[A-Za-z0-9_-]{3,32}$")
 RETRY_QUERY = 'sum(lk_dispatch_attempts_total{result="retry"})'
 FAULTS = {"item": ("item-stop", "item-start"), "net": ("net-cut", "net-restore")}
+NODE_APPS = (("receiver", "lootkeeper"), ("dispatcher", "lootkeeper"), ("status-api", "lootkeeper"), ("item-server", "game"))
+NODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,62}$")
+WORKER_KNOWN_HOSTS = "/tmp/lk-worker-known-hosts"
+LB_LOG = "/var/log/nginx/lootkeeper.access.log"
 
 
 class Abort(Exception):
@@ -285,6 +294,58 @@ class CloudOps:
     def pause(self, msg, step):
         input(f"\n>>> {msg}\n    준비되면 Enter ")
 
+    # ---- 워커 장애(node) 용. 워커 호스트 키는 지문을 두 경로로 맞춘 뒤 WORKER_KNOWN_HOSTS 에 기록해 둔 것만 믿는다
+    WORKER_SSH_OPT = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "LogLevel=ERROR",
+                      "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={WORKER_KNOWN_HOSTS}"]
+
+    def cluster_view(self):
+        """노드 Ready 상태와 앱 Pod(이름·노드·Ready·재시작 수)를 한 번에 읽는다. 필드 구분은 | (빈 값이 있어도 자리가 밀리지 않게)"""
+        cmd = ("kubectl --request-timeout=8s get nodes -o jsonpath='{range .items[*]}N|{.metadata.name}|"
+               "{.status.conditions[?(@.type==\"Ready\")].status}{\"\\n\"}{end}' && "
+               "for ns in lootkeeper game; do kubectl --request-timeout=8s -n $ns get pods -o jsonpath='{range .items[*]}"
+               "P|{.metadata.labels.app}|{.spec.nodeName}|{.status.containerStatuses[0].ready}|"
+               "{.status.containerStatuses[0].restartCount}|{.metadata.name}{\"\\n\"}{end}' || exit 1; done")
+        return parse_view(self._ssh(f"cloud@{self.ctrl}", cmd, timeout=40))
+
+    def control_nodes(self):
+        out = self._ssh(f"cloud@{self.ctrl}", "kubectl get nodes -l node-role.kubernetes.io/control-plane "
+                                              "-o jsonpath='{.items[*].metadata.name}'")
+        return set(out.split())
+
+    def node_ip(self, node):
+        if not NODE_RE.match(node):
+            raise Abort("노드 이름 형식이 이상함")
+        ip = self._ssh(f"cloud@{self.ctrl}", f"kubectl get node {node} -o "
+                       "jsonpath='{.status.addresses[?(@.type==\"InternalIP\")].address}'").strip()
+        if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", ip):
+            raise Abort("대상 노드의 내부 IP 를 읽지 못함")
+        return ip
+
+    def boot_id(self, ip):
+        """재부팅 여부를 '명령 성공'이 아니라 커널 boot_id 가 바뀌었는지로 본다. 접속이 안 되면 None (재부팅 중일 수 있음)"""
+        try:
+            r = subprocess.run(["ssh", *self.WORKER_SSH_OPT, f"cloud@{ip}", "cat /proc/sys/kernel/random/boot_id"],
+                               capture_output=True, text=True, timeout=15)
+        except subprocess.TimeoutExpired:
+            return None
+        v = r.stdout.strip()
+        return v if r.returncode == 0 and re.fullmatch(r"[0-9a-f-]{36}", v) else None
+
+    def node_reboot(self, ip, node):
+        """대상의 hostname 이 노드 이름과 같을 때만 2초 뒤 재부팅을 예약한다 (ssh 가 끊기기 전에 정상 종료하도록)"""
+        cmd = (f'h=$(hostname); [ "$h" = "{node}" ] || {{ echo "hostname 이 대상 노드 이름과 다름" >&2; exit 9; }}; '
+               "sudo systemd-run --on-active=2 --unit=lk-fault-reboot systemctl reboot")
+        r = subprocess.run(["ssh", *self.WORKER_SSH_OPT, f"cloud@{ip}", cmd], capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            raise Abort(f"재부팅 예약 실패 (종료 코드 {r.returncode}): {r.stderr.strip()[-200:]}")
+        return r.stdout.strip()
+
+    def lb_log_mark(self):
+        return int(self._ssh(f"ubuntu@{self.lb}", f"sudo wc -l < {LB_LOG}").strip())
+
+    def lb_log_since(self, mark):
+        return self._ssh(f"ubuntu@{self.lb}", f"sudo tail -n +{int(mark) + 1} {LB_LOG}", timeout=60)
+
 
 # ---------------------------------------------------------------- 공통 동작
 
@@ -494,6 +555,339 @@ def judge_bulk(o):
     return all(c[1] for c in checks), checks
 
 
+# ---------------------------------------------------------------- node: 워커 1대 장애 (재부팅)
+
+def parse_view(text):
+    nodes, pods = {}, []
+    for line in text.splitlines():
+        p = line.strip().split("|")
+        if p[0] == "N" and len(p) >= 3:
+            nodes[p[1]] = p[2] or "Unknown"
+        elif p[0] == "P" and len(p) >= 6:
+            pods.append({"app": p[1], "node": p[2], "ready": p[3] == "true",
+                         "restarts": int(p[4]) if p[4].isdigit() else 0, "name": p[5]})
+    if not nodes:
+        raise Abort("노드 목록을 읽지 못함")
+    return {"nodes": nodes, "pods": pods}
+
+
+def ready_counts(view):
+    c = {a: 0 for a, _ in NODE_APPS}
+    for p in view["pods"]:
+        if p["app"] in c and p["ready"]:
+            c[p["app"]] += 1
+    return c
+
+
+def pods_on(view, node):
+    return [{"app": p["app"], "name": p["name"], "restarts": p["restarts"]} for p in view["pods"]
+            if p["node"] == node and p["app"] in dict(NODE_APPS)]
+
+
+def parse_lb(text, worker_ip):
+    """lb 접근 기록 중 POST /webhooks 만 센다. 결과에는 IP 를 남기지 않는다 (시각은 lb 시계)."""
+    from datetime import datetime
+    st = {"webhook_requests": 0, "client_status": {}, "retried_to_other_node": 0, "worker_tries": 0, "worker_failed": 0,
+          "worker_fail_first": None, "worker_fail_last": None}
+    for line in text.splitlines():
+        if '"POST /webhooks' not in line:
+            continue
+        st["webhook_requests"] += 1
+        m = re.search(r'" (\d{3}) rt=', line)
+        code = m.group(1) if m else "?"
+        st["client_status"][code] = st["client_status"].get(code, 0) + 1
+        up = re.search(r" up=(.*?) ust=", line)
+        ust = re.search(r" ust=(.*?) urt=", line)
+        addrs = [a.strip() for a in re.split(r"[,:] (?=\S)", up.group(1))] if up else []
+        codes = [c.strip() for c in re.split(r"[,:] (?=\S)", ust.group(1))] if ust else []
+        if len(addrs) > 1:
+            st["retried_to_other_node"] += 1
+        tm = re.search(r"\[(\S+)\]", line)
+        for i, a in enumerate(addrs):
+            if a.startswith(worker_ip + ":"):
+                st["worker_tries"] += 1
+                c = codes[i] if i < len(codes) else "-"
+                if not c.startswith("2"):
+                    st["worker_failed"] += 1
+                    if tm:
+                        t = datetime.fromisoformat(tm.group(1)).timestamp()
+                        st["worker_fail_first"] = t if st["worker_fail_first"] is None else min(st["worker_fail_first"], t)
+                        st["worker_fail_last"] = t if st["worker_fail_last"] is None else max(st["worker_fail_last"], t)
+    span = None
+    if st["worker_fail_first"] is not None:
+        span = st["worker_fail_last"] - st["worker_fail_first"]
+    st["worker_fail_span_lb_clock"] = span
+    del st["worker_fail_first"], st["worker_fail_last"]
+    return st
+
+
+def ledger_stats(path):
+    rows = [json.loads(x) for x in Path(path).read_text(encoding="utf-8").splitlines() if x.strip()]
+    return {"events": len(rows), "acked": sum(1 for r in rows if r.get("acked")),
+            "retried_events": sum(1 for r in rows if (r.get("attempts") or 0) > 1),
+            "max_attempts": max([r.get("attempts") or 0 for r in rows] or [0])}
+
+
+class BootWatcher(threading.Thread):
+    """대상 워커의 boot_id 를 따로 확인한다. 재부팅 중 ssh 가 오래 기다려도 2초 조회가 멈추지 않게 (처음 판은 29초 끊김)"""
+
+    def __init__(self, ops, ip, old, every=3.0):
+        super().__init__(daemon=True)
+        self.ops, self.ip, self.old, self.every = ops, ip, old, every
+        self.t_changed = None
+        self.new = None
+        self._stop_ev = threading.Event()
+
+    def run(self):
+        while not self._stop_ev.is_set():
+            b = self.ops.boot_id(self.ip)
+            if b is not None and b != self.old:
+                self.new, self.t_changed = b, time.time()
+                return
+            self._stop_ev.wait(self.every)
+
+    def stop(self):
+        self._stop_ev.set()
+
+
+def restarted_apps(before_pods, after_pods):
+    """대상 노드에서 재시작 수가 늘었거나 새로 생긴 Pod 의 앱 이름"""
+    before = {p["name"]: p["restarts"] for p in before_pods}
+    return sorted({p["app"] for p in after_pods if p["name"] not in before or p["restarts"] > before[p["name"]]})
+
+
+def node_precheck(ops, node):
+    problems = []
+    if not NODE_RE.match(node):
+        raise Abort("노드 이름 형식이 이상함")
+    q0 = ops.queue()
+    retry0 = ops.retry_total()
+    view = ops.cluster_view()
+    rc = ready_counts(view)
+    if waiting(q0) != 0:
+        problems.append(f"대기 중 이벤트가 {waiting(q0)}건 있음 (0 이어야 이번 시험분만 셀 수 있음)")
+    if ops.sender_running():
+        problems.append("이전 시험의 모의 결제사 발송이 아직 실행 중")
+    not_ready = sorted(k for k, v in view["nodes"].items() if v != "True")
+    if not_ready:
+        problems.append(f"Ready 가 아닌 노드가 있음: {', '.join(not_ready)}")
+    boot = None
+    if node not in view["nodes"]:
+        problems.append("대상 노드가 클러스터에 없음")
+    elif node in ops.control_nodes():
+        problems.append("컨트롤 노드는 대상이 될 수 없음")
+    else:
+        boot = ops.boot_id(ops.node_ip(node))
+        if boot is None:
+            problems.append(f"대상 워커에 ssh 로 boot_id 를 읽지 못함 (호스트 키를 {WORKER_KNOWN_HOSTS} 에 기록했는지, 접속되는지)")
+    for app, _ in NODE_APPS:
+        if rc[app] != 2:
+            problems.append(f"{app} Ready {rc[app]}/2 (시작 전 2/2 여야 함)")
+    on = pods_on(view, node)
+    for app, _ in NODE_APPS:
+        if not any(p["app"] == app for p in on):
+            problems.append(f"대상 노드에 {app} Pod 가 없음 (2개 중 1개를 잃는 시험이 안 됨)")
+    return {"queue": q0, "retry_total": retry0, "item_ready": rc["item-server"], "ready": rc, "boot_id": boot,
+            "on_node": on, "nodes": view["nodes"]}, problems
+
+
+def run_node(ops, rec, node, n, rate, fault_after, ready_limit, drain_limit, run_id, interval=2.0, send_timeout=None,
+             first_delivery_limit=60.0, boot_every=3.0):
+    pre, problems = node_precheck(ops, node)
+    if problems:
+        raise Abort("; ".join(problems))
+    ip = ops.node_ip(node)  # 기록 파일(obs.json 등)에는 넣지 않는다
+    rec.save("status_before.json", pre["queue"])
+    rec.mark("사전 확인: 노드 모두 Ready, 앱 각 2/2, 대상 노드 Pod "
+             + ", ".join(sorted(p["app"] for p in pre["on_node"])) + ", 대기 0, 남은 발송 없음")
+    ops.prepare_sender()
+    lb_mark = ops.lb_log_mark()
+    rec.mark("발송 준비 끝 (시험 시각은 여기부터)")
+    d0 = pre["queue"]["counts"]["delivered"]
+    send_timeout = send_timeout or (n / rate + 240)
+    obs = {"mode": "node", "node": node, "n": n, "rate": rate, "fault_after": fault_after, "ready_limit": ready_limit,
+           "send_timeout": send_timeout, "pre": pre, "status_query_failures": 0}
+    prefix = "w" + run_id.replace("-", "")
+    nodes_tsv = rec.out / "nodes.tsv"
+    nodes_tsv.write_text("epoch\tKST\t대상노드\t" + "\t".join(a for a, _ in NODE_APPS) + "\tdelivered\twaiting\n",
+                         encoding="utf-8")
+    handle = None
+    watcher = None
+    try:
+        t_send0 = rec.mark(f"발송 시작: {n}건, 초당 {rate:g}건")
+        obs["t_send_start"] = t_send0
+        handle = ops.send_start(run_id, n, rate, prefix)
+        while True:
+            q = ops.queue()
+            rec.poll(q)
+            got = q["counts"]["delivered"] - d0
+            if handle.poll() is not None:
+                raise Abort("장애를 넣기 전에 발송이 끝남 (건수를 늘리거나 속도를 낮추세요)")
+            if got >= 1 and time.time() - t_send0 >= fault_after:
+                break
+            if time.time() - t_send0 > fault_after + first_delivery_limit:
+                raise Abort(f"발송 시작 뒤 {fault_after + first_delivery_limit:g}초 안에 이번 시험분 지급이 보이지 않음")
+            time.sleep(interval)
+        rec.mark(f"장애 전 정상 지급 확인: 이번 시험분 {got}건")
+        rec.mark(f"장애 명령: 대상 워커 재부팅 예약 ({node}, 2초 뒤)")
+        obs["fault_output"] = ops.node_reboot(ip, node)
+        t_fault = rec.mark("재부팅 예약 확인 (이후 판단은 노드 상태·boot_id 로)")
+        obs["t_fault"] = t_fault
+        watcher = BootWatcher(ops, ip, pre["boot_id"], boot_every)
+        watcher.start()
+        q_fault = ops.queue()
+        rec.poll(q_fault)
+        obs["q_fault"] = q_fault
+        min_ready = dict(pre["ready"])
+        t_notready = t_ready_again = t_full = send_done = t_boot = t_deg = None
+        deg_first = deg_last = None  # '나빠진 상태'(노드 Ready 아님 또는 앱 < 2/2)로 보인 조회의 지급 완료 수 (처음·마지막)
+        deg_polls = 0
+        while True:
+            now = time.time()
+            if send_done is None and handle.poll() is not None:
+                if handle.returncode != 0:
+                    raise Abort(f"발송 연결이 종료 코드 {handle.returncode} 로 끝남")
+                send_done = rec.mark("발송 끝 (모의 결제사 종료)")
+            if send_done is None and now - t_send0 > send_timeout:
+                raise Abort(f"발송이 {send_timeout:g}초 안에 끝나지 않음")
+            boot_known = watcher.t_changed  # 이 조회를 시작하기 전에 새 boot_id 를 읽었는지
+            view = ops.cluster_view()
+            rc = ready_counts(view)
+            st = view["nodes"].get(node, "없음")
+            if t_boot is None and boot_known is not None:
+                t_boot = boot_known
+                rec.mark(f"새 boot_id 읽음 (재부팅 예약 +{t_boot - t_fault:.0f}초, 별도 확인)")
+            try:
+                q = ops.queue()
+                rec.poll(q)
+            except Exception:  # noqa: BLE001 - 장애 중 상태 조회 실패는 관찰 대상이라 세고 계속한다
+                q = None
+                obs["status_query_failures"] += 1
+            with open(nodes_tsv, "a", encoding="utf-8") as f:
+                f.write(f"{now:.3f}\t{kst(now)}\t{st}\t" + "\t".join(str(rc[a]) for a, _ in NODE_APPS)
+                        + (f"\t{q['counts']['delivered']}\t{waiting(q)}\n" if q else "\t-\t-\n"))
+            for a in rc:
+                min_ready[a] = min(min_ready[a], rc[a])
+            degraded = st != "True" or any(v < 2 for v in rc.values())
+            if degraded:
+                deg_polls += 1
+                if t_deg is None:
+                    t_deg = rec.mark("나빠진 상태 처음 관찰 (노드 Ready 아님 또는 앱 < 2/2)")
+                if q is not None:
+                    deg_first = q["counts"]["delivered"] if deg_first is None else deg_first
+                    deg_last = q["counts"]["delivered"]
+            if st != "True" and t_notready is None:
+                t_notready = rec.mark(f"대상 노드 Ready 아님 처음 관찰 ({st})")
+            if t_notready is not None and st == "True" and t_ready_again is None:
+                t_ready_again = rec.mark("대상 노드 다시 Ready")
+            # 복귀 = 새 boot_id 를 읽은 뒤의 조회에서, 대상 노드 앱 4종이 재시작된 채로 Ready 이고 앱 각 2/2.
+            # boot_id 만 보면 Kubernetes 가 아직 재부팅을 반영하지 않은 낡은 상태를 복귀로 볼 수 있다 (처음 판의 결함)
+            full = (st == "True" and all(v == 2 for v in rc.values()) and boot_known is not None
+                    and len(restarted_apps(pre["on_node"], pods_on(view, node))) == len(NODE_APPS))
+            if full and t_full is None:
+                t_full = rec.mark("복귀 확인: 대상 노드 앱 4종 재시작 뒤 Ready, 노드 Ready, 앱 각 2/2")
+            if t_full is not None and send_done is not None:
+                break
+            if now - t_fault > ready_limit:
+                raise Abort(f"재부팅 예약 뒤 {ready_limit:g}초 안에 노드·앱이 돌아오지 않음 (노드 {st}, Ready {rc})")
+            time.sleep(interval)
+        obs.update({"t_notready": t_notready, "t_ready_again": t_ready_again, "t_full": t_full, "t_send_end": send_done,
+                    "t_boot": t_boot, "t_degraded_first": t_deg,
+                    "boot_after": watcher.new, "min_ready": min_ready, "degraded_polls": deg_polls,
+                    "delivered_during_fault": None if deg_first is None else deg_last - deg_first})
+        obs["send"] = ops.send_wait(handle, run_id, rec.out)
+        rec.save("send_summary.json", obs["send"])
+        obs["ledger_stats"] = ledger_stats(rec.out / "ledger.jsonl")
+        view = ops.cluster_view()
+        obs["on_node_after"] = pods_on(view, node)
+        obs["ready_end"] = ready_counts(view)
+        obs["retry_end"] = ops.retry_total()
+        drained, q_end = wait_drained(ops, rec, d0 + n, drain_limit, interval)
+        obs["t_drained"] = rec.mark("전부 지급 확인 (대기 0)") if drained else rec.mark(
+            f"제한 {drain_limit}초 안에 전부 지급되지 않음")
+        obs["drained"] = drained
+        obs["q_end"] = q_end
+        rec.save("status_after.json", q_end)
+        obs["lb"] = parse_lb(ops.lb_log_since(lb_mark), ip)
+    except BaseException:
+        if watcher is not None:
+            watcher.stop()
+        if handle is not None:
+            safe_stop_sender(ops, rec, handle, prefix)
+        if obs.get("t_fault") and not obs.get("t_full"):
+            rec.mark("노드·앱이 돌아온 것을 확인하지 못한 채 중단")
+            print("\n!!! 이럴 때만: 대상 노드가 계속 NotReady 이면 콘솔(컴퓨트 > 인스턴스)에서 그 워커 VM 상태를 확인하고, "
+                  "정지돼 있으면 시작하세요. 그 뒤 bash k8s/deploy.sh status 로 앱 2/2 를 확인\n", flush=True)
+        raise
+    rec.mark("대조 Job 실행")
+    rc_, rep = ops.reconcile(run_id, rec.out / "ledger.jsonl", n)
+    rec.save("reconcile.json", rep)
+    obs["reconcile_rc"], obs["reconcile"] = rc_, rep
+    return obs
+
+
+def node_report_lines(o):
+    f = o["t_fault"]
+    el = lambda t: f"+{t - f:.0f}초" if t else "관찰 안 됨"  # noqa: E731
+    ls = o.get("ledger_stats", {})
+    lb = o.get("lb", {})
+    span = lb.get("worker_fail_span_lb_clock")
+    return [
+        "", "## 워커 장애 관찰 (값은 보고용, 통과 조건 아님)", "",
+        f"- PC 시계, 재부팅 예약 기준 (조회 약 2~3초 간격): 새 boot_id 읽음 {el(o.get('t_boot'))}, "
+        f"나빠진 상태 처음 관찰 {el(o.get('t_degraded_first'))}, 노드 Ready 아님 처음 관찰 {el(o.get('t_notready'))}, "
+        f"다시 Ready {el(o.get('t_ready_again'))}, 복귀 확인(대상 노드 앱 재시작 뒤 Ready·앱 각 2/2) {el(o.get('t_full'))}",
+        "- 장애 중 앱별 최소 Ready: " + ", ".join(f"{k} {v}" for k, v in o.get("min_ready", {}).items()),
+        f"- '나빠진 상태'(노드 Ready 아님 또는 앱 < 2/2)로 보인 조회 {o.get('degraded_polls')}회, 그 첫 조회 → 마지막 조회 사이 "
+        f"지급 완료 증가 {o.get('delivered_during_fault')}건 (Kubernetes 가 노드 이상을 표시하기 전 구간은 포함하지 않음)",
+        f"- 결제사: 첫 시도에 2xx 를 못 받아 재시도한 이벤트 {ls.get('retried_events')}건, 최대 시도 {ls.get('max_attempts')}회",
+        f"- lb 접근 기록(lb 시계, 이 시험 구간): POST /webhooks {lb.get('webhook_requests')}건, 대상 노드로 보낸 시도 "
+        f"{lb.get('worker_tries')}건 중 실패 {lb.get('worker_failed')}건, 다른 노드로 다시 보낸 요청 {lb.get('retried_to_other_node')}건, "
+        f"결제사가 받은 응답 코드 {lb.get('client_status')}"
+        + (f", 대상 노드 실패가 보인 구간 약 {span:.0f}초 (lb 시계, 1초 단위)" if span is not None else ""),
+        f"- lb 경유 상태 조회 실패 {o.get('status_query_failures')}회 (2초 조회 중)",
+        f"- 재시도 지표(dispatcher → item-server) {o['pre']['retry_total']:g} → {o.get('retry_end', 0):g}"
+        + (" — 누계가 줄어듦: 재시작한 Pod 의 계수기가 0 부터 다시 세어 비교 불가" if o.get("retry_end", 0) < o["pre"]["retry_total"] else ""),
+        "- 범위: 재부팅이 Pod 허용 시간(300초) 안에 끝나면 Pod 는 다른 노드로 옮겨 가지 않는다. 재배치는 이 시험으로 확인하지 않음",
+    ]
+
+
+def judge_node(o):
+    n, pre = o["n"], o["pre"]
+    d0 = pre["queue"]["counts"]["delivered"]
+    dead0 = pre["queue"]["counts"]["dead"]
+    s = o.get("send", {})
+    rec = o.get("reconcile", {})
+    exp = rec.get("expectation", {})
+    apps_restarted = restarted_apps(pre["on_node"], o.get("on_node_after", []))
+    checks = [
+        ("발송 N건 모두 최종 2xx 접수 (결제사 재시도 포함)",
+         s.get("sent_events") == n and s.get("acked") == n, f"발송 {s.get('sent_events')} / 접수 {s.get('acked')} / 목표 {n}"),
+        ("장애 전 이번 시험분 정상 지급 ≥ 1", o["q_fault"]["counts"]["delivered"] - d0 >= 1,
+         f"재부팅 예약 때까지 지급 {o['q_fault']['counts']['delivered'] - d0}건"),
+        ("재부팅이 실제로 일어남 (boot_id 바뀜)", bool(o.get("boot_after")) and o.get("boot_after") != pre["boot_id"],
+         "바뀜" if o.get("boot_after") and o.get("boot_after") != pre["boot_id"] else "확인 안 됨"),
+        ("대상 노드의 앱 Pod 4종이 다시 시작됨 (재시작 수 증가 또는 새 Pod)", len(apps_restarted) == len(NODE_APPS),
+         ", ".join(apps_restarted) or "없음"),
+        ("장애 중에도 남은 Pod 로 지급 계속 (나빠진 상태로 보인 구간 안에서 지급 완료 증가 ≥ 1)",
+         (o.get("delivered_during_fault") or 0) >= 1,
+         f"{o.get('delivered_during_fault')}건 (나빠진 상태 조회 {o.get('degraded_polls')}회)"),
+        ("복귀: 대상 노드 Ready, 앱 각 2/2", o.get("t_full") is not None and all(v == 2 for v in o.get("ready_end", {}).values()),
+         ", ".join(f"{k} {v}" for k, v in o.get("ready_end", {}).items())),
+        ("전부 지급, 대기 0, 확인 필요(dead) 그대로",
+         o["drained"] and o["q_end"]["counts"]["delivered"] - d0 == n and waiting(o["q_end"]) == 0
+         and o["q_end"]["counts"]["dead"] == dead0,
+         f"지급 완료 증가 {o['q_end']['counts']['delivered'] - d0} / {n}, 대기 {waiting(o['q_end'])}, "
+         f"dead {dead0}→{o['q_end']['counts']['dead']}"),
+        ("대조: 단계별 건수 = N", exp.get("ok") is True, json.dumps(exp.get("counts"), ensure_ascii=False)),
+        ("대조: 결제 ID별 누락·중복·불일치 0", rec.get("ok") is True and o["reconcile_rc"] == 0,
+         f"미지급 {len(rec.get('acked_but_not_granted', []))}, 필드 불일치 "
+         f"{len(rec.get('event_field_mismatch', []))}/{len(rec.get('grant_field_mismatch', []))}, "
+         f"인벤토리 불일치 {len(rec.get('inventory_mismatch', []))} (종료 코드 {o['reconcile_rc']})"),
+    ]
+    return all(c[1] for c in checks), checks
+
+
 # ---------------------------------------------------------------- s1: 시연 (사람이 구매)
 
 def s1_precheck(ops, user):
@@ -675,6 +1069,8 @@ def write_report(rec, obs, ok, checks, title, scope):
         lines.append(f"- 시험 전체 접수 {obs['send'].get('acked')}건 중 장애 확인 뒤 저장 {total(obs['q_pre']) - total(obs['q_fault'])}건")
     if rec.polls:
         lines.append(f"- 관찰한 최대 대기: {max(p['waiting'] for p in rec.polls)}건")
+    if obs.get("mode") == "node":
+        lines += node_report_lines(obs)
     if obs.get("mode") == "s1":
         lines += ["", "## 주문별 (DB 시각을 KST 로 표시, 접수 → 지급)", "", "| 주문 | 상품 | 수량 | 접수 | 지급 | 지급까지 | 시도 |",
                   "|---|---|---|---|---|---|---|"]
@@ -685,7 +1081,8 @@ def write_report(rec, obs, ok, checks, title, scope):
             lines.append(f"| {r['event_id']} | {r['item_id']} | {r['qty']} | {kst(ra) if ra else ''} | {kst(da) if da else ''} "
                          f"| {gap} | {st.get('attempts')} |")
     lines += ["", "파일: timeline.tsv(단계 시각), polls.tsv(대기열 조회), ledger.jsonl(결제사·상점 발송 기록), "
-                  "reconcile.json(대조 Job 출력), obs.json(판정 입력)"]
+                  "reconcile.json(대조 Job 출력), obs.json(판정 입력)"
+              + (", nodes.tsv(노드·앱 Ready·대기열 2초 조회)" if obs.get("mode") == "node" else "")]
     rec.save("report.md", "\n".join(lines) + "\n")
     print("\n".join(lines[lines.index("| 확인 | 결과 | 값 |"):lines.index("## 타임라인")]), flush=True)
 
@@ -712,6 +1109,19 @@ PLAN = {
   5. 복구 직전 기록 → fault.sh item-start → 주문별 지급 완료 시각 기록
   6. 캡처 → Enter → 대조 Job(주문 ID별, 목표 {expect}건) → report.md
   클러스터 변경: item-stop·item-start (오류·중단 시 item-start 자동 실행), lk-audit 에 ConfigMap·Job""",
+    "node": """할 일 (--apply 일 때)
+  1. 사전 확인(읽기만): 노드 모두 Ready, 앱 4종 각 2/2, 대상 노드 {node} 에 앱 4종이 1개씩, 컨트롤 노드 아님,
+     대상 워커 boot_id 읽기(기록해 둔 호스트 키로만 접속), 대기 0, 남은 발송 없음 → k6 VM 발송 준비, lb 접근 기록 위치 표시
+  2. 모의 결제사(k6 VM)가 lb https 로 {n}건을 초당 {rate:g}건 발송 (2xx 까지 재시도)
+  3. 발송 시작 {after:g}초 뒤 + 이번 시험분 지급 1건 이상 확인 뒤 → 대상 워커에서 hostname 이 {node} 인지 확인하고
+     2초 뒤 재부팅 예약 (sudo systemd-run ... systemctl reboot)
+  4. 2초마다 노드 Ready·앱별 Ready Pod 수·대기열 기록 (nodes.tsv). 장애 중 상태 조회 실패는 세고 계속
+  5. boot_id 가 바뀌고 노드 Ready·앱 각 2/2 가 되고 발송이 끝날 때까지 (최대 {limit}초) → 전부 지급(최대 {drain}초) → 대조 Job
+  6. lb 접근 기록에서 POST /webhooks 의 대상 노드 실패·다른 노드 재전송 수를 셈 (결과에는 IP 를 쓰지 않음)
+  7. 판정: 접수 {n}/{n}, 장애 전 정상 지급 ≥1, boot_id 바뀜, 대상 노드 앱 4종 재시작, 장애 중 지급 계속,
+     복귀(Ready·2/2), 전부 지급·dead 그대로, 대조 불일치 0
+  클러스터 변경: 대상 워커 재부팅 1회 (복구 명령 없음. 돌아오지 않으면 멈추고 할 일을 알려 줌), lk-audit 에 ConfigMap·Job
+  예상 시간: 약 {mins}분""",
     "shop-reconcile": """할 일 (--apply 일 때)
   1. 상점 발송 기록(shop Pod 안 /admin/ledger)에서 사용자 {user} 주문을 꺼냄
   2. 대조 Job(lk-audit, 읽기 전용 감사 계정, 목표 {expect}건)으로 주문 ID별 사용자·상품·수량·지급·가방 수량 대조
@@ -736,10 +1146,17 @@ def main(argv=None, ops=None):
     s.add_argument("--expect", type=int, required=True)
     s.add_argument("--hold", type=float, default=60.0)
     s.add_argument("--drain-limit", type=float, default=300.0)
+    w = sub.add_parser("node")
+    w.add_argument("--node", required=True, help="대상 워커 노드 이름 (kubectl get nodes)")
+    w.add_argument("--count", type=int, default=1200, help="노드 이상 표시(수십 초)보다 발송이 길도록 기본 1200건(초당 10건, 약 2분)")
+    w.add_argument("--rate", type=float, default=10.0)
+    w.add_argument("--fault-after", type=float, default=8.0)
+    w.add_argument("--ready-limit", type=float, default=600.0)
+    w.add_argument("--drain-limit", type=float, default=600.0)
     r = sub.add_parser("shop-reconcile")
     r.add_argument("--user", required=True)
     r.add_argument("--expect", type=int, required=True)
-    for p in (b, s, r):
+    for p in (b, s, w, r):
         p.add_argument("--apply", action="store_true", help="실제로 실행 (없으면 plan 만)")
         p.add_argument("--out", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
@@ -749,9 +1166,12 @@ def main(argv=None, ops=None):
             a.fault_after = 8.0 if a.fault == "item" else 0.0
         if not (1 <= a.count <= 2000 and 0 < a.rate <= 50):
             raise SystemExit("중단: --count 1~2000, --rate 0~50")
+    if a.cmd == "node" and not (1 <= a.count <= 2000 and 0 < a.rate <= 50 and a.fault_after >= 0):
+        raise SystemExit("중단: --count 1~2000, --rate 0~50, --fault-after 0 이상")
     if a.cmd in ("s1", "shop-reconcile") and not (1 <= a.expect <= 20):
         raise SystemExit("중단: --expect 1~20")
-    tag = {"bulk": "b" + ("i" if getattr(a, "fault", "") == "item" else "n"), "s1": "s1", "shop-reconcile": "shop"}[a.cmd]
+    tag = {"bulk": "b" + ("i" if getattr(a, "fault", "") == "item" else "n"), "s1": "s1", "node": "wn",
+           "shop-reconcile": "shop"}[a.cmd]
     run_id = f"{tag}-{time.strftime('%m%d-%H%M%S')}"
     try:
         ops = ops or CloudOps(need_image=True)
@@ -763,6 +1183,10 @@ def main(argv=None, ops=None):
                                        drain=int(a.drain_limit),
                                        mins=int((max(a.hold, a.count / a.rate) + 120) // 60) + 1)
             pre, problems = bulk_precheck(ops, a.fault)
+        elif a.cmd == "node":
+            plan = PLAN["node"].format(node=a.node, n=a.count, rate=a.rate, after=a.fault_after, limit=int(a.ready_limit),
+                                       drain=int(a.drain_limit), mins=int((a.count / a.rate + 300) // 60) + 1)
+            pre, problems = node_precheck(ops, a.node)
         elif a.cmd == "s1":
             plan = PLAN["s1"].format(user=a.user, expect=a.expect, hold=int(a.hold))
             pre, problems = s1_precheck(ops, a.user)
@@ -774,6 +1198,9 @@ def main(argv=None, ops=None):
             print(f"\n사전 확인 (읽기만): 대기 {waiting(pre['queue'])}건, 지급 완료 {pre['queue']['counts']['delivered']}, "
                   f"확인 필요 {pre['queue']['counts']['dead']}, item-server Ready {pre['item_ready']}, "
                   f"재시도 누계 {pre['retry_total']:g}")
+        if a.cmd == "node" and pre:
+            print(f"대상 노드 앱 Pod: {', '.join(p['app'] + '(재시작 ' + str(p['restarts']) + ')' for p in pre['on_node'])}, "
+                  f"앱 Ready {pre['ready']}, boot_id {'읽음' if pre['boot_id'] else '못 읽음'}")
         for p in problems:
             print(f"  문제: {p}")
         if not a.apply:
@@ -790,6 +1217,12 @@ def main(argv=None, ops=None):
                      + ("item-server 중단" if a.fault == "item" else "dispatcher → item-server 통신 차단(NetworkPolicy)")
                      + f", {a.count}건·초당 {a.rate:g}건. 부하 시험이 아님.")
             title = f"장애 중 대량 발송 시험 ({a.fault}) RUN_ID={run_id}"
+        elif a.cmd == "node":
+            obs = run_node(ops, rec, a.node, a.count, a.rate, a.fault_after, a.ready_limit, a.drain_limit, run_id)
+            ok, checks = judge_node(obs)
+            scope = (f"워커 1대 장애 ({ops.via}): 발송 도중 대상 워커 재부팅, {a.count}건·초당 {a.rate:g}건. "
+                     "RTO·부하 시험이 아님. Pod 재배치는 범위 밖.")
+            title = f"워커 1대 장애 시험 (재부팅) RUN_ID={run_id}"
         elif a.cmd == "s1":
             obs = run_s1(ops, rec, a.user, a.expect, a.hold, a.drain_limit, run_id)
             ok, checks = judge_s1(obs)
