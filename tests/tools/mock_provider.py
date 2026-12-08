@@ -52,12 +52,15 @@ def _post(client, url, secret, evt):
 
 
 def send_events(url, secret, events, dup=1, concurrency=20, max_duration=120.0, retry_base=0.2, retry_cap=2.0, verify=True,
-                rate=0.0):
+                rate=0.0, progress=None):
     """각 이벤트를 dup번씩 보낸다. 각 발송은 2xx 또는 409를 받을 때까지(최대 max_duration) 재시도한다.
     verify: https 인증서 검증 (True = 시스템 신뢰 목록, 파일 경로 = 그 CA 로 검증). 검증을 끄는 선택지는 두지 않는다.
     rate: 초당 첫 발송 수 (0 = 제한 없음). k번째 발송은 시작 후 k/rate 초 이전에는 보내지 않는다.
           재시도 마감은 "마지막 예정 발송 시각 + max_duration" 이라 느리게 보내도 뒤쪽 이벤트가 재시도 기회를 잃지 않는다.
+    progress: 파일 경로. 처음 2xx 를 받을 때마다 event_id 한 줄을 바로 덧붙인다 (장애를 넣기 전에 '이미 2xx 를 받은 목록'을
+              시각 비교 없이 확정하려고. 진행기가 이 파일을 읽은 뒤에 장애를 넣는다)
     반환: event_id → 발송 결과(acked, acked_at, status, attempts, latencies)"""
+    prog = open(progress, "a", encoding="utf-8", buffering=1) if progress else None
     url = url.rstrip("/") + "/webhooks"
     results = {e["event_id"]: {"event": e, "acked": False, "acked_at": None, "status": None, "attempts": 0, "latencies": []}
                for e in events}
@@ -92,13 +95,19 @@ def send_events(url, secret, events, dup=1, concurrency=20, max_duration=120.0, 
                     if code is not None and 200 <= code < 300 and not rec["acked"]:
                         rec["acked"] = True
                         rec["acked_at"] = time.time()   # 처음 2xx 를 받은 시각 (장애 전후 접수 수를 셀 때 사용)
+                        if prog:
+                            prog.write(evt["event_id"] + "\n")
                 if code is not None and (200 <= code < 300 or code == 409 or code == 401 or code == 400):
                     return
                 time.sleep(delay * random.uniform(0.5, 1.0))
                 delay = min(retry_cap, delay * 2)
 
-    with ThreadPoolExecutor(max_workers=concurrency) as ex:
-        list(ex.map(one, list(enumerate(jobs))))
+    try:
+        with ThreadPoolExecutor(max_workers=concurrency) as ex:
+            list(ex.map(one, list(enumerate(jobs))))
+    finally:
+        if prog:
+            prog.close()
     return results
 
 
@@ -126,6 +135,7 @@ def main():
     ap.add_argument("--unique-users", action="store_true", help="사용자 ID 에도 실행 접두어를 붙임")
     ap.add_argument("--ca-file", help="https 접속 시 서버 인증서를 검증할 CA 파일 (시험용 CA)")
     ap.add_argument("--rate", type=float, default=0.0, help="초당 첫 발송 수 (0 = 제한 없음)")
+    ap.add_argument("--progress", help="처음 2xx 를 받을 때마다 event_id 를 덧붙일 파일")
     a = ap.parse_args()
     if a.secret_file:
         with open(a.secret_file, encoding="utf-8") as f:
@@ -137,7 +147,7 @@ def main():
     prefix = a.prefix or uuid.uuid4().hex[:8]
     t0 = time.time()
     res = send_events(a.url, secret, make_events(a.count, prefix, unique_users=a.unique_users),
-                      a.dup, a.concurrency, a.max_duration, verify=a.ca_file or True, rate=a.rate)
+                      a.dup, a.concurrency, a.max_duration, verify=a.ca_file or True, rate=a.rate, progress=a.progress)
     write_ledger(a.ledger, res)
     acked = sum(r["acked"] for r in res.values())
     lat = sorted(l for r in res.values() for l in r["latencies"])

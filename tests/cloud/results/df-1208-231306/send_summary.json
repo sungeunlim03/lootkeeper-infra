@@ -1,0 +1,12 @@
+{
+  "prefix": "ddf1208231306",
+  "sent_events": 1200,
+  "acked": 1200,
+  "not_acked": 0,
+  "requests": 1295,
+  "send_seconds": 119.94,
+  "rate": 10.0,
+  "started_at": 1796739209.12,
+  "ended_at": 1796739329.064,
+  "latency_p95_ms": 5011.0
+}

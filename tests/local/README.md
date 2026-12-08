@@ -190,3 +190,18 @@ python3 tests/local/test_faultrun_node.py
 N1~N13: 정상 통과, 재부팅이 실제로 안 일어나거나 노드가 돌아오지 않으면 중단·발송 정리, 사전 확인 거부(컨트롤 노드·앱 없음·NotReady 등),
 장애 중 지급 멈춤·Pod 재시작 없음·대조 불일치는 통과 아님, lb 접근 기록 해석, hostname 불일치 거부, plan 은 아무것도 안 바꿈,
 낡은 노드 상태를 복귀로 보지 않음(N12), boot_id 확인이 조회를 막지 않음(N13). 복귀 조건에서 재시작 확인을 빼면 N6·N12 가 실패한다.
+
+## DB 전환·재합류 시험 (12/8 추가)
+`config/db/failover.sh` 를 실제 PostgreSQL 16 두 클러스터(127.0.0.2:5432 = db-1, 127.0.0.3:5433 = db-2)로 시험한다.
+클라우드와 같은 TLS 조건은 `setup-db-tls.sh` 세 단계를 실제로 실행해 만들고, `tests/local/failover_fake/` 의 가짜 ssh·sudo·systemctl(mask 흉내)이 IP 를 클러스터로 보낸다.
+
+```bash
+bash tests/local/test_failover.sh        # Linux, root
+python3 tests/local/test_faultrun_db.py  # 진행기(faultrun.py db) 판정·정리 동작, 가짜 연결부, Mac 가능
+```
+
+- test_failover.sh 20개: prepare, 차단 전 승격 거부, 차단(pg_ctlcluster·systemctl 로도 시작 안 됨), 승격 전 되살림 허용, 승격, 승격 뒤 되살림 거부,
+  재합류(새로 복제·TLS streaming·sync·primary_conninfo), 대기 남으면 계획 전환 거부, 계획 전환(체크포인트 위치), 원래 역할 복귀, 단계마다 쓴 표식 6행이 끝에 두 서버 모두에
+- 고장 판: 승격 전 차단 확인을 빼면 A1 실패(primary 가 둘이 됨), 되살림 전 상대 확인을 빼면 B3 실패
+- test_faultrun_db.py 8개: 장애 전 2xx 목록을 장애 명령보다 먼저 저장, db-2 에 없는 것이 있으면 실패, 차단·승격 실패 때 중단·발송 정리·되살림 안 함,
+  사전 확인 거부, 접수·지급 재개가 안 보이면 실패, plan 은 아무것도 안 바꿈. RPO 조건을 빼면 D2 실패

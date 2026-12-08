@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# 가짜 ssh: 호스트 IP → 같은 기계의 PostgreSQL 클러스터 (db-1 = 16/main:5432, db-2 = 16/standby:5433)
+# 마지막 인자(원격 명령)는 호스트 찾기에서 뺀다: 명령 안의 postgresql@16-main 같은 글자를 호스트로 읽지 않게
+last="${@: -1}"; host=""
+for a in "${@:1:$#-1}"; do case "$a" in *@[0-9]*.*) host="${a#*@}";; esac; done
+case "$host" in
+  127.0.0.2) export PGETC=/etc/postgresql/16/main PGPORT=5432 LKCLUSTER=main ;;
+  127.0.0.3) export PGETC=/etc/postgresql/16/standby PGPORT=5433 LKCLUSTER=standby ;;
+  *) echo "가짜 ssh: 모르는 호스트 '$host'" >&2; exit 255 ;;
+esac
+exec bash -c "$last"

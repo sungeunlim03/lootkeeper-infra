@@ -14,6 +14,10 @@
                            워커 1대 장애: 발송 도중 대상 워커를 재부팅(sudo systemctl reboot)하고, 노드·앱 Pod 상태와 대기열을
                            2초마다 기록. 재부팅 확인(boot_id 바뀜)·노드 Ready·앱 각 2/2 로 돌아오면 전부 지급 → 대조.
                            복구 명령은 없다(노드가 스스로 돌아옴). 돌아오지 않으면 멈추고 할 일을 알려 준다
+  db                       DB primary 장애 → 수동 전환: 발송 도중 '이미 2xx 를 받은 목록'을 받아 저장한 뒤 db-1 을 차단(immediate 정지,
+                           자동 시작 막음)하고 db-2 를 승격(config/db/failover.sh). 이 PC 가 2초마다 서명한 시험 주문(probe)을 보내
+                           접수 재개·지급 재개를 같은 시계로 잰다. 승격한 db-2 에 장애 전 2xx 목록이 모두 있는지 확인 → 전부 지급 → 대조.
+                           끝나면 db-2 단독 운영 상태로 멈춘다 (재합류·원래 역할 복귀는 failover.sh 로 따로). 옛 primary 를 자동으로 켜지 않는다
   shop-reconcile --user <ID> --expect <건수>
                            상점 발송 기록(shop /admin/ledger)으로 그 사용자의 주문을 주문 ID별로 대조 (장애 없음)
 
@@ -132,6 +136,7 @@ class CloudOps:
                              capture_output=True, text=True, check=True).stdout
         vms = json.loads(out)
         self.lb, self.k6 = vms["lb"], vms["k6"]
+        self.db1, self.db2 = vms["db-1"], vms["db-2"]
         self.ca = ROOT / "secrets" / "tls" / "ca.crt"
         if not self.ca.is_file():
             raise Abort("secrets/tls/ca.crt 없음 (config/tls/make-certs.sh)")
@@ -240,13 +245,14 @@ class CloudOps:
             raise Abort(f"k6 VM 발송 프로세스 확인 실패 (종료 코드 {r.returncode})")
         return r.returncode == 0
 
-    def send_start(self, run_id, n, rate, prefix):
+    def send_start(self, run_id, n, rate, prefix, progress=False):
         if not self.k6_ready:
             raise Abort("발송 준비(prepare_sender)가 먼저 필요합니다")
         max_dur = 180
         cmd = (f"~/lk-venv/bin/python ~/lk/tests/tools/mock_provider.py --url https://{self.lb} "
                f"--secret-file ~/lk/webhook.secret --ca-file ~/lk/ca.crt --count {n} --rate {rate} "
-               f"--prefix {prefix} --unique-users --max-duration {max_dur} --ledger ~/lk/runs/{run_id}.jsonl")
+               f"--prefix {prefix} --unique-users --max-duration {max_dur} --ledger ~/lk/runs/{run_id}.jsonl"
+               + (f" --progress ~/lk/runs/{run_id}.acked" if progress else ""))
         return subprocess.Popen(["ssh", *self.SSH_OPT, f"ubuntu@{self.k6}", cmd], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
@@ -339,6 +345,64 @@ class CloudOps:
         if r.returncode != 0:
             raise Abort(f"재부팅 예약 실패 (종료 코드 {r.returncode}): {r.stderr.strip()[-200:]}")
         return r.stdout.strip()
+
+    # ---- DB 전환(db) 용
+    def k6_acked(self, run_id):
+        """모의 결제사가 지금까지 처음 2xx 를 받은 event_id 목록 (파일이 아직 없으면 0건)"""
+        out = self._ssh(f"ubuntu@{self.k6}", f"if [ -f ~/lk/runs/{run_id}.acked ]; then cat ~/lk/runs/{run_id}.acked; fi")
+        return [x.strip() for x in out.splitlines() if x.strip()]
+
+    def db_query(self, which, sql, db="postgres"):
+        host = self.db1 if which == "db-1" else self.db2
+        return self._ssh(f"ubuntu@{host}", f"sudo -u postgres psql -X -Atq -d {db} -c \"{sql}\"", timeout=60).strip()
+
+    def failover(self, stage):
+        """config/db/failover.sh <stage> --apply. 출력은 IP 를 가려서 돌려준다 (결과 파일에 저장되므로)"""
+        r = subprocess.run(["bash", str(ROOT / "config" / "db" / "failover.sh"), stage, self.db1, self.db2, "--apply"],
+                           capture_output=True, text=True, timeout=300)
+        out = (r.stdout + r.stderr).replace(self.db1, "<DB1_IP>").replace(self.db2, "<DB2_IP>")
+        return r.returncode, out
+
+    def db1_has_pgpass(self):
+        return self._ssh(f"ubuntu@{self.db1}", "if sudo test -f /var/lib/postgresql/.pgpass; then echo yes; else echo no; fi").strip()
+
+    def app_tls_to_db2(self):
+        """status-api Pod 의 앱 계정(lk_status)으로 db-2 에만 접속해 TLS·역할을 읽는다 (읽기 전용). 반환 예: 't|True'"""
+        code = ("import os,re,psycopg;d=os.environ['LK_DB_DSN'];"
+                "d=re.sub(r'host=\\S+','host=" + self.db2 + "',d);d=d.replace('target_session_attrs=read-write','target_session_attrs=any');"
+                "pw=open(os.environ['DB_PASSWORD_FILE']).read().strip();c=psycopg.connect(d,password=pw);"
+                "r=c.execute('SELECT pg_is_in_recovery(), (SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())').fetchone();"
+                "print(str(r[0]).lower()[0]+'|'+str(r[1]))")
+        return self._ssh(f"cloud@{self.ctrl}", f"kubectl -n lootkeeper exec deploy/status-api -- python -c \"{code}\"").strip()
+
+    def webhook_secret(self):
+        wh = ROOT / "secrets" / "webhook.env"
+        if subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", str(wh)]).returncode != 0:
+            raise Abort("secrets/webhook.env 가 Git 무시 대상이 아님")
+        for line in wh.read_text(encoding="utf-8").splitlines():
+            if line.startswith("WEBHOOK_SECRET="):
+                v = line.split("=", 1)[1].strip().split(",")[0].strip()
+                if v:
+                    return v
+        raise Abort("secrets/webhook.env 에 WEBHOOK_SECRET 이 없음")
+
+    def post_webhook(self, secret, evt):
+        """이 PC 에서 서명한 결제 알림 1건 (lb https, 시험용 CA 검증). 반환: HTTP 코드, 연결 실패는 None"""
+        import hashlib
+        import hmac
+        body = json.dumps(evt, separators=(",", ":")).encode()
+        ts = int(time.time())
+        sig = hmac.new(secret.encode(), f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
+        req = urllib.request.Request(f"https://{self.lb}/webhooks", data=body, method="POST",
+                                     headers={"content-type": "application/json", "x-lk-timestamp": str(ts),
+                                              "x-lk-signature": sig})
+        try:
+            with urllib.request.urlopen(req, context=self.ctx, timeout=8) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+        except (urllib.error.URLError, OSError):
+            return None
 
     def lb_log_mark(self):
         return int(self._ssh(f"ubuntu@{self.lb}", f"sudo wc -l < {LB_LOG}").strip())
@@ -888,6 +952,311 @@ def judge_node(o):
     return all(c[1] for c in checks), checks
 
 
+# ---------------------------------------------------------------- db: DB primary 장애 → 수동 전환
+
+T_RE = re.compile(r"^(T_[A-Z_]+) ([0-9.]+)$", re.M)
+
+
+def t_marks(text):
+    """failover.sh 출력의 T_* 줄(이 PC 시계 epoch) → {이름: 값}. 같은 이름이 여러 번이면 마지막 값"""
+    return {k: float(v) for k, v in T_RE.findall(text)}
+
+
+class Prober(threading.Thread):
+    """이 PC 에서 2초마다 서명한 시험 주문(probe)을 보낸다. 2xx 를 못 받은 주문은 같은 ID 로 다시 보내고(결제사처럼),
+    받은 주문은 상태 조회로 지급 완료를 본 시각을 적는다. 접수 재개·지급 재개를 한 시계(이 PC)로 재기 위한 것"""
+
+    def __init__(self, ops, secret, prefix, every=2.0):
+        super().__init__(daemon=True)
+        self.ops, self.secret, self.prefix, self.every = ops, secret, prefix, every
+        self.probes = []
+        self.lock = threading.Lock()
+        self._stop_sending = threading.Event()
+        self._stop_all = threading.Event()
+
+    def _new(self):
+        i = len(self.probes)
+        evt = {"event_id": f"pay_{self.prefix}p_{i:04d}", "game_id": "game-a", "user_id": f"user_{self.prefix}_probe",
+               "item_id": "gem_pack_100", "qty": 1}
+        p = {"event": evt, "first_sent": None, "attempts": 0, "acked_at": None, "last_status": None, "codes": [],
+             "delivered_at": None}
+        self.probes.append(p)
+        return p
+
+    def tick(self):
+        with self.lock:
+            if not self._stop_sending.is_set():
+                cur = self.probes[-1] if self.probes and self.probes[-1]["acked_at"] is None else self._new()
+                t = time.time()
+                code = self.ops.post_webhook(self.secret, cur["event"])
+                cur["first_sent"] = cur["first_sent"] or t
+                cur["attempts"] += 1
+                cur["last_status"] = code
+                cur["codes"].append(code)
+                if code is not None and 200 <= code < 300:
+                    cur["acked_at"] = time.time()
+            for p in [x for x in self.probes if x["acked_at"] and not x["delivered_at"]][-6:]:
+                try:
+                    st = self.ops.order_status(p["event"]["event_id"])
+                except Exception:  # noqa: BLE001 - 장애 중 조회 실패는 다음 차례에 다시
+                    st = None
+                if st and st.get("status") == "delivered":
+                    p["delivered_at"] = time.time()
+
+    def run(self):
+        while not self._stop_all.is_set():
+            self.tick()
+            self._stop_all.wait(self.every)
+
+    def finish(self, limit):
+        """보내기를 멈추고, 이미 보낸 주문이 모두 2xx·지급될 때까지(최대 limit 초) 마지막 주문을 계속 보낸다"""
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            with self.lock:
+                pending_ack = [p for p in self.probes if p["acked_at"] is None]
+                if not pending_ack:
+                    self._stop_sending.set()
+                left = [p for p in self.probes if p["acked_at"] is None or p["delivered_at"] is None]
+            if not left:
+                break
+            time.sleep(self.every)
+        self._stop_all.set()
+
+    def ledger_rows(self):
+        return [{**p["event"], "acked": p["acked_at"] is not None, "last_status": p["last_status"],
+                 "attempts": p["attempts"], "acked_at": round(p["acked_at"], 3) if p["acked_at"] else None}
+                for p in self.probes]
+
+
+def db_precheck(ops):
+    problems = []
+    q0 = ops.queue()
+    view = ops.cluster_view()
+    rc = ready_counts(view)
+    if waiting(q0) != 0:
+        problems.append(f"대기 중 이벤트가 {waiting(q0)}건 있음")
+    if ops.sender_running():
+        problems.append("이전 시험의 모의 결제사 발송이 아직 실행 중")
+    for app, _ in NODE_APPS:
+        if rc[app] != 2:
+            problems.append(f"{app} Ready {rc[app]}/2")
+    r1 = ops.db_query("db-1", "SELECT pg_is_in_recovery()")
+    r2 = ops.db_query("db-2", "SELECT pg_is_in_recovery()")
+    rep = ops.db_query("db-1", "SELECT r.state||'|'||r.sync_state||'|'||s.ssl FROM pg_stat_replication r "
+                               "JOIN pg_stat_ssl s USING (pid) WHERE r.application_name='db2'")
+    sn1 = ops.db_query("db-1", "SHOW synchronous_standby_names")
+    sn2 = ops.db_query("db-2", "SHOW synchronous_standby_names")
+    sc = ops.db_query("db-1", "SHOW synchronous_commit")
+    over = ops.db_query("db-1", "SELECT count(*) FROM pg_db_role_setting WHERE array_to_string(setconfig, ',') LIKE '%synchronous_commit%'")
+    pgpass1 = ops.db1_has_pgpass()
+    app_tls = ops.app_tls_to_db2()
+    if not (r1 == "f" and r2 == "t"):
+        problems.append(f"역할이 예상과 다름 (db-1 recovery={r1}, db-2 recovery={r2})")
+    if rep != "streaming|sync|true":
+        problems.append(f"db-1 → db2 복제가 TLS sync 가 아님 ({rep or '없음'})")
+    if sn1 != "db2" or sn2 != "":
+        problems.append(f"동기 상대가 예상과 다름 (db-1 '{sn1}', db-2 '{sn2}' — db-2 는 비어 있어야 승격 직후 쓰기가 멈추지 않음)")
+    if sc != "on" or over != "0":
+        problems.append(f"synchronous_commit 이 on 이 아니거나 역할·DB 별 덮어쓰기가 있음 (값 {sc}, 덮어쓰기 {over}건)")
+    if pgpass1 != "yes":
+        problems.append("db-1 에 .pgpass 없음 → 먼저 bash config/db/failover.sh prepare <DB1> <DB2> --apply")
+    if app_tls != "t|True":
+        problems.append(f"앱 계정(lk_status)의 db-2 TLS 접속 확인 실패 ({app_tls})")
+    return {"queue": q0, "retry_total": ops.retry_total(), "item_ready": rc["item-server"], "ready": rc,
+            "roles": {"db-1": r1, "db-2": r2}, "replication": rep, "sync_names": {"db-1": sn1, "db-2": sn2},
+            "synchronous_commit": sc, "sync_commit_overrides": over, "app_tls_db2": app_tls}, problems
+
+
+def run_db(ops, rec, n, rate, fault_after, drain_limit, run_id, interval=2.0, send_timeout=None, first_delivery_limit=60.0,
+           probe_every=2.0, probe_limit=300.0):
+    pre, problems = db_precheck(ops)
+    if problems:
+        raise Abort("; ".join(problems))
+    rec.save("status_before.json", pre["queue"])
+    rec.mark(f"사전 확인: db-1 primary·db2 TLS sync·synchronous_commit {pre['synchronous_commit']}, db-2 앱 TLS 접속, 앱 각 2/2, 대기 0")
+    ops.prepare_sender()
+    secret = ops.webhook_secret()
+    lb_mark = ops.lb_log_mark()
+    rec.mark("발송 준비 끝 (시험 시각은 여기부터)")
+    d0 = pre["queue"]["counts"]["delivered"]
+    send_timeout = send_timeout or (n / rate + 240)
+    prefix = "d" + run_id.replace("-", "")
+    obs = {"mode": "db", "n": n, "rate": rate, "fault_after": fault_after, "pre": pre, "status_query_failures": 0}
+    prober = Prober(ops, secret, prefix, probe_every)
+    handle = None
+    phase = "before"
+    try:
+        prober.start()
+        t_send0 = rec.mark(f"발송 시작: {n}건, 초당 {rate:g}건 + 이 PC 시험 주문 {probe_every:g}초마다")
+        obs["t_send_start"] = t_send0
+        handle = ops.send_start(run_id, n, rate, prefix, progress=True)
+        while True:
+            q = ops.queue()
+            rec.poll(q)
+            got = q["counts"]["delivered"] - d0
+            if handle.poll() is not None:
+                raise Abort("장애를 넣기 전에 발송이 끝남")
+            if got >= 1 and time.time() - t_send0 >= fault_after:
+                break
+            if time.time() - t_send0 > fault_after + first_delivery_limit:
+                raise Abort("발송 시작 뒤 이번 시험분 지급이 보이지 않음")
+            time.sleep(interval)
+        pre_k6 = ops.k6_acked(run_id)
+        with prober.lock:
+            pre_probe = [p["event"]["event_id"] for p in prober.probes if p["acked_at"]]
+        pre_set = sorted(set(pre_k6) | set(pre_probe))
+        rec.save("pre_acked.txt", "".join(x + "\n" for x in pre_set))
+        obs["pre_acked_count"] = len(pre_set)
+        rec.mark(f"장애 전 2xx 목록 저장: 결제사 {len(pre_k6)}건 + 시험 주문 {len(pre_probe)}건 (이 목록을 받은 뒤에 장애)")
+        phase = "fence"
+        rec.mark("장애 주입: failover.sh fence-db1 (db-1 immediate 정지·자동 시작 차단)")
+        rc_f, out_f = ops.failover("fence-db1")
+        rec.save("failover_fence.txt", out_f)
+        tm = t_marks(out_f)
+        if rc_f != 0:
+            raise Abort("db-1 차단 실패 (failover_fence.txt)")
+        obs.update({"t_fault": tm.get("T_FENCE_START"), "t_fenced": tm.get("T_FENCED")})
+        rec.mark("db-1 차단 확인")
+        phase = "promote"
+        rec.mark("승격: failover.sh promote-db2 (차단 확인 → 승격 → 동기 상대 비움 → 쓰기 확인)")
+        rc_p, out_p = ops.failover("promote-db2")
+        rec.save("failover_promote.txt", out_p)
+        tm = t_marks(out_p)
+        if rc_p != 0:
+            raise Abort("db-2 승격 단계 실패 (failover_promote.txt) — 승격 여부는 status 로 확인")
+        obs.update({"t_promote_start": tm.get("T_PROMOTE_START"), "t_promoted": tm.get("T_PROMOTED"),
+                    "t_write_ok": tm.get("T_WRITE_OK")})
+        phase = "after"
+        rec.mark("db-2 승격·쓰기 확인 (단독 운영 모드 시작)")
+        present = set(ops.db_query("db-2", f"SELECT event_id FROM events WHERE event_id LIKE 'pay_{prefix}%'",
+                                   db="lootkeeper").split())
+        missing = [x for x in pre_set if x not in present]
+        obs["pre_acked_missing_on_db2"] = missing
+        rec.save("pre_acked_missing.txt", "".join(x + "\n" for x in missing))
+        rec.mark(f"승격한 db-2 에 장애 전 2xx 목록 {len(pre_set) - len(missing)}/{len(pre_set)}건 있음")
+        send_done = None
+        while send_done is None:
+            if handle.poll() is not None:
+                if handle.returncode != 0:
+                    raise Abort(f"발송 연결이 종료 코드 {handle.returncode} 로 끝남")
+                send_done = rec.mark("발송 끝 (모의 결제사 종료)")
+                break
+            if time.time() - t_send0 > send_timeout:
+                raise Abort(f"발송이 {send_timeout:g}초 안에 끝나지 않음")
+            try:
+                rec.poll(ops.queue())
+            except Exception:  # noqa: BLE001 - 전환 직후 조회 실패는 세고 계속
+                obs["status_query_failures"] += 1
+            time.sleep(interval)
+        obs["send"] = ops.send_wait(handle, run_id, rec.out)
+        rec.save("send_summary.json", obs["send"])
+        prober.finish(probe_limit)
+        obs["probes"] = prober.probes
+        n_probe = len(prober.probes)
+        drained, q_end = wait_drained(ops, rec, d0 + n + n_probe, drain_limit, interval)
+        obs["t_drained"] = rec.mark("전부 지급 확인 (대기 0)") if drained else rec.mark(f"제한 {drain_limit}초 안에 전부 지급되지 않음")
+        obs["drained"], obs["q_end"] = drained, q_end
+        rec.save("status_after.json", q_end)
+        obs["ledger_stats"] = ledger_stats(rec.out / "ledger.jsonl")
+        with open(rec.out / "ledger.jsonl", "a", encoding="utf-8") as f:
+            for r in prober.ledger_rows():
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        obs["lb"] = parse_lb(ops.lb_log_since(lb_mark), "0.0.0.0")
+    except BaseException:
+        prober._stop_sending.set()
+        prober._stop_all.set()
+        if handle is not None:
+            safe_stop_sender(ops, rec, handle, prefix)
+        rec.mark(f"중단 (단계: {phase}). 진행기는 db-1 을 다시 켜지 않음")
+        guide = {
+            "before": "장애를 넣기 전에 멈춤 → DB 는 그대로",
+            "fence": "db-1 이 멈췄을 수 있음, db-2 는 승격 전. 상태 확인: bash config/db/failover.sh status <DB1> <DB2>\n"
+                     "    이럴 때만(db-2 가 recovery=t 로 승격 안 됨): db-1 되살리기 failover.sh unfence-db1 또는 승격 failover.sh promote-db2",
+            "promote": "승격 여부 불명. 먼저 failover.sh status. db-2 recovery=f 면 단독 운영 중 → 재합류 failover.sh rejoin-db1\n"
+                       "    db-2 recovery=t 면 이럴 때만: failover.sh promote-db2 다시 (db-1 은 차단 상태 유지)",
+            "after": "db-2 단독 운영 중 (db-1 차단). 다음: failover.sh rejoin-db1 --apply (plan 먼저)",
+        }[phase]
+        print(f"\n!!! {guide}\n", flush=True)
+        raise
+    rec.mark("대조 Job 실행 (결제사 발송 + 시험 주문)")
+    rc_, rep = ops.reconcile(run_id, rec.out / "ledger.jsonl", n + n_probe)
+    rec.save("reconcile.json", rep)
+    obs["reconcile_rc"], obs["reconcile"], obs["n_probe"] = rc_, rep, n_probe
+    rec.mark("끝: db-2 단독 운영 상태 (db-1 차단). 재합류는 failover.sh rejoin-db1 로 따로")
+    return obs
+
+
+def db_metrics(o):
+    t0 = o.get("t_fault")
+    probes = o.get("probes", [])
+    after_fence = [p for p in probes if p["acked_at"] and o.get("t_fenced") and p["acked_at"] > o["t_fenced"]]
+    after_promote = [p for p in probes if p["acked_at"] and o.get("t_promoted") and p["acked_at"] > o["t_promoted"]]
+    first_ack = min((p["acked_at"] for p in after_fence), default=None)
+    first_deliv = min((p["delivered_at"] for p in after_promote if p["delivered_at"]), default=None)
+    fail_codes = {}
+    for p in probes:
+        for c in p["codes"]:
+            if c is None or not (200 <= c < 300):
+                fail_codes[str(c)] = fail_codes.get(str(c), 0) + 1
+    rel = lambda t: round(t - t0, 1) if (t and t0) else None  # noqa: E731
+    return {"accept_resumed_s": rel(first_ack), "delivery_resumed_s": rel(first_deliv),
+            "fence_s": rel(o.get("t_fenced")), "promoted_s": rel(o.get("t_promoted")), "write_ok_s": rel(o.get("t_write_ok")),
+            "drained_s": rel(o.get("t_drained")), "probe_fail_codes": fail_codes, "probes": len(probes),
+            "probes_after_promote": len(after_promote)}
+
+
+def db_report_lines(o):
+    m = db_metrics(o)
+    ls, lb = o.get("ledger_stats", {}), o.get("lb", {})
+    return ["", "## DB 전환 관찰 (모두 이 PC 시계, 장애 주입 = failover.sh fence-db1 시작 기준. 사람의 장애 인지·판단 시간은 빠진 절차 실행 시간)", "",
+            f"- db-1 정지·자동 시작 차단 명령 완료 +{m['fence_s']}초 (응답 없음 확인은 그 뒤), db-2 승격 완료(recovery=f) +{m['promoted_s']}초, "
+            f"스크립트의 관리용 표 쓰기 확인 +{m['write_ok_s']}초",
+            f"- 접수 재개 관찰 (차단 뒤 처음 2xx 를 받은 시험 주문): +{m['accept_resumed_s']}초 — 실제 재개는 이보다 빠를 수 있음(시험 주문 간격)",
+            f"- 지급 재개 (승격 뒤 접수된 시험 주문이 처음 지급 완료로 보인 시각): +{m['delivery_resumed_s']}초 (상태 조회 약 2초 간격)",
+            f"- 대기열 전체 처리 완료 확인: +{m['drained_s']}초",
+            f"- 장애 전 2xx 목록 {o.get('pre_acked_count')}건 중 승격한 db-2 에 없는 것 {len(o.get('pre_acked_missing_on_db2', []))}건",
+            f"- 시험 주문 {m['probes']}건 (승격 뒤 접수 {m['probes_after_promote']}건), 2xx 가 아닌 응답 {m['probe_fail_codes']} (None = 연결 실패)",
+            f"- 결제사: 첫 시도에 2xx 를 못 받아 재시도한 이벤트 {ls.get('retried_events')}건, 최대 시도 {ls.get('max_attempts')}회",
+            f"- lb 접근 기록(lb 시계): POST /webhooks {lb.get('webhook_requests')}건, 결제사·시험 주문이 받은 응답 코드 {lb.get('client_status')}",
+            f"- lb 경유 상태 조회 실패 {o.get('status_query_failures')}회",
+            "- 끝 상태: db-2 단독 운영 (복제본 없음). 재합류·원래 역할 복귀는 failover.sh 로 따로 실행하고 시각을 기록"]
+
+
+def judge_db(o):
+    n, pre = o["n"], o["pre"]
+    d0, dead0 = pre["queue"]["counts"]["delivered"], pre["queue"]["counts"]["dead"]
+    s = o.get("send", {})
+    m = db_metrics(o)
+    probes = o.get("probes", [])
+    rec = o.get("reconcile", {})
+    exp = rec.get("expectation", {})
+    np_ = o.get("n_probe", 0)
+    missing = o.get("pre_acked_missing_on_db2", [])
+    checks = [
+        ("결제사 N건 모두 최종 2xx (재시도 포함)", s.get("sent_events") == n and s.get("acked") == n,
+         f"발송 {s.get('sent_events')} / 접수 {s.get('acked')} / 목표 {n}"),
+        ("시험 주문 모두 최종 2xx·지급", np_ >= 1 and all(p["acked_at"] and p["delivered_at"] for p in probes),
+         f"{sum(1 for p in probes if p['acked_at'] and p['delivered_at'])} / {np_}"),
+        ("장애 전 2xx 목록이 승격한 db-2 에 모두 있음 (RPO)", o.get("pre_acked_count", 0) >= 1 and not missing,
+         f"{o.get('pre_acked_count', 0) - len(missing)} / {o.get('pre_acked_count')}"),
+        ("db-1 차단·db-2 승격·쓰기 확인 (failover.sh)", all(o.get(k) for k in ("t_fenced", "t_promoted", "t_write_ok")),
+         f"정지·차단 명령 +{m['fence_s']}초, 승격 +{m['promoted_s']}초, 쓰기 +{m['write_ok_s']}초"),
+        ("접수 재개 확인 (차단 뒤 2xx 받은 시험 주문 ≥ 1)", m["accept_resumed_s"] is not None, f"+{m['accept_resumed_s']}초"),
+        ("지급 재개 확인 (승격 뒤 접수된 시험 주문의 지급 ≥ 1)", m["delivery_resumed_s"] is not None, f"+{m['delivery_resumed_s']}초"),
+        ("전부 지급, 대기 0, 확인 필요(dead) 그대로",
+         o["drained"] and o["q_end"]["counts"]["delivered"] - d0 == n + np_ and waiting(o["q_end"]) == 0
+         and o["q_end"]["counts"]["dead"] == dead0,
+         f"지급 완료 증가 {o['q_end']['counts']['delivered'] - d0} / {n + np_}, 대기 {waiting(o['q_end'])}, "
+         f"dead {dead0}→{o['q_end']['counts']['dead']}"),
+        ("대조: 단계별 건수 = 결제사 N + 시험 주문", exp.get("ok") is True, json.dumps(exp.get("counts"), ensure_ascii=False)),
+        ("대조: 결제 ID별 누락·중복·불일치 0", rec.get("ok") is True and o["reconcile_rc"] == 0,
+         f"미지급 {len(rec.get('acked_but_not_granted', []))}, 필드 불일치 "
+         f"{len(rec.get('event_field_mismatch', []))}/{len(rec.get('grant_field_mismatch', []))}, "
+         f"인벤토리 불일치 {len(rec.get('inventory_mismatch', []))} (종료 코드 {o['reconcile_rc']})"),
+    ]
+    return all(c[1] for c in checks), checks
+
+
 # ---------------------------------------------------------------- s1: 시연 (사람이 구매)
 
 def s1_precheck(ops, user):
@@ -1071,6 +1440,8 @@ def write_report(rec, obs, ok, checks, title, scope):
         lines.append(f"- 관찰한 최대 대기: {max(p['waiting'] for p in rec.polls)}건")
     if obs.get("mode") == "node":
         lines += node_report_lines(obs)
+    if obs.get("mode") == "db":
+        lines += db_report_lines(obs)
     if obs.get("mode") == "s1":
         lines += ["", "## 주문별 (DB 시각을 KST 로 표시, 접수 → 지급)", "", "| 주문 | 상품 | 수량 | 접수 | 지급 | 지급까지 | 시도 |",
                   "|---|---|---|---|---|---|---|"]
@@ -1082,7 +1453,8 @@ def write_report(rec, obs, ok, checks, title, scope):
                          f"| {gap} | {st.get('attempts')} |")
     lines += ["", "파일: timeline.tsv(단계 시각), polls.tsv(대기열 조회), ledger.jsonl(결제사·상점 발송 기록), "
                   "reconcile.json(대조 Job 출력), obs.json(판정 입력)"
-              + (", nodes.tsv(노드·앱 Ready·대기열 2초 조회)" if obs.get("mode") == "node" else "")]
+              + (", nodes.tsv(노드·앱 Ready·대기열 2초 조회)" if obs.get("mode") == "node" else "")
+              + (", pre_acked.txt(장애 전 2xx 목록), pre_acked_missing.txt, failover_*.txt(전환 단계 출력, IP 가림)" if obs.get("mode") == "db" else "")]
     rec.save("report.md", "\n".join(lines) + "\n")
     print("\n".join(lines[lines.index("| 확인 | 결과 | 값 |"):lines.index("## 타임라인")]), flush=True)
 
@@ -1122,6 +1494,18 @@ PLAN = {
      복귀(Ready·2/2), 전부 지급·dead 그대로, 대조 불일치 0
   클러스터 변경: 대상 워커 재부팅 1회 (복구 명령 없음. 돌아오지 않으면 멈추고 할 일을 알려 줌), lk-audit 에 ConfigMap·Job
   예상 시간: 약 {mins}분""",
+    "db": """할 일 (--apply 일 때)
+  1. 사전 확인(읽기만): db-1 primary·db-2 standby, db-1 → db2 TLS sync, 동기 상대(db-1 'db2', db-2 빈 값), synchronous_commit on·덮어쓰기 없음,
+     db-1 .pgpass(prepare 완료), 앱 계정(lk_status)의 db-2 TLS 접속, 앱 각 2/2, 대기 0, 남은 발송 없음
+  2. 모의 결제사가 {n}건을 초당 {rate:g}건 + 이 PC 가 서명한 시험 주문을 2초마다 1건 (둘 다 lb https, 2xx 까지 재시도)
+  3. 발송 시작 {after:g}초 뒤 + 이번 시험분 지급 확인 뒤 → 결제사·시험 주문의 '이미 2xx 받은 목록'을 받아 저장
+  4. 장애: failover.sh fence-db1 (db-1 immediate 정지, start.conf disabled, systemd mask, 멈춤·응답 없음 확인)
+  5. 전환: failover.sh promote-db2 (db-1 차단 확인 → 승격 → 동기 상대 비움 → 5초 쓰기 확인) → db-2 에 3번 목록이 모두 있는지
+  6. 발송 끝 → 시험 주문 모두 2xx·지급 → 전부 지급(최대 {drain}초) → 대조 Job(결제사 + 시험 주문)
+  7. 판정: 접수 {n}/{n}, 시험 주문 전부, 장애 전 2xx 목록 db-2 에 전부, 차단·승격·쓰기 확인, 접수·지급 재개 관찰, 전부 지급·dead 그대로, 대조 불일치 0
+  끝 상태: db-2 단독 운영(복제본 없음), db-1 차단. 오류가 나도 db-1 을 자동으로 켜지 않음 (단계별 안내 출력)
+  다음(따로): failover.sh rejoin-db1 → (발송 멈춤·대기 0) switchover-to-db1 → rejoin-db2
+  예상 시간: 약 {mins}분""",
     "shop-reconcile": """할 일 (--apply 일 때)
   1. 상점 발송 기록(shop Pod 안 /admin/ledger)에서 사용자 {user} 주문을 꺼냄
   2. 대조 Job(lk-audit, 읽기 전용 감사 계정, 목표 {expect}건)으로 주문 ID별 사용자·상품·수량·지급·가방 수량 대조
@@ -1153,10 +1537,15 @@ def main(argv=None, ops=None):
     w.add_argument("--fault-after", type=float, default=8.0)
     w.add_argument("--ready-limit", type=float, default=600.0)
     w.add_argument("--drain-limit", type=float, default=600.0)
+    dbp = sub.add_parser("db")
+    dbp.add_argument("--count", type=int, default=1200)
+    dbp.add_argument("--rate", type=float, default=10.0)
+    dbp.add_argument("--fault-after", type=float, default=20.0)
+    dbp.add_argument("--drain-limit", type=float, default=600.0)
     r = sub.add_parser("shop-reconcile")
     r.add_argument("--user", required=True)
     r.add_argument("--expect", type=int, required=True)
-    for p in (b, s, w, r):
+    for p in (b, s, w, dbp, r):
         p.add_argument("--apply", action="store_true", help="실제로 실행 (없으면 plan 만)")
         p.add_argument("--out", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
@@ -1166,11 +1555,11 @@ def main(argv=None, ops=None):
             a.fault_after = 8.0 if a.fault == "item" else 0.0
         if not (1 <= a.count <= 2000 and 0 < a.rate <= 50):
             raise SystemExit("중단: --count 1~2000, --rate 0~50")
-    if a.cmd == "node" and not (1 <= a.count <= 2000 and 0 < a.rate <= 50 and a.fault_after >= 0):
+    if a.cmd in ("node", "db") and not (1 <= a.count <= 2000 and 0 < a.rate <= 50 and a.fault_after >= 0):
         raise SystemExit("중단: --count 1~2000, --rate 0~50, --fault-after 0 이상")
     if a.cmd in ("s1", "shop-reconcile") and not (1 <= a.expect <= 20):
         raise SystemExit("중단: --expect 1~20")
-    tag = {"bulk": "b" + ("i" if getattr(a, "fault", "") == "item" else "n"), "s1": "s1", "node": "wn",
+    tag = {"bulk": "b" + ("i" if getattr(a, "fault", "") == "item" else "n"), "s1": "s1", "node": "wn", "db": "df",
            "shop-reconcile": "shop"}[a.cmd]
     run_id = f"{tag}-{time.strftime('%m%d-%H%M%S')}"
     try:
@@ -1187,6 +1576,10 @@ def main(argv=None, ops=None):
             plan = PLAN["node"].format(node=a.node, n=a.count, rate=a.rate, after=a.fault_after, limit=int(a.ready_limit),
                                        drain=int(a.drain_limit), mins=int((a.count / a.rate + 300) // 60) + 1)
             pre, problems = node_precheck(ops, a.node)
+        elif a.cmd == "db":
+            plan = PLAN["db"].format(n=a.count, rate=a.rate, after=a.fault_after, drain=int(a.drain_limit),
+                                     mins=int((a.count / a.rate + 300) // 60) + 1)
+            pre, problems = db_precheck(ops)
         elif a.cmd == "s1":
             plan = PLAN["s1"].format(user=a.user, expect=a.expect, hold=int(a.hold))
             pre, problems = s1_precheck(ops, a.user)
@@ -1201,6 +1594,9 @@ def main(argv=None, ops=None):
         if a.cmd == "node" and pre:
             print(f"대상 노드 앱 Pod: {', '.join(p['app'] + '(재시작 ' + str(p['restarts']) + ')' for p in pre['on_node'])}, "
                   f"앱 Ready {pre['ready']}, boot_id {'읽음' if pre['boot_id'] else '못 읽음'}")
+        if a.cmd == "db" and pre:
+            print(f"DB: 역할 {pre['roles']}, 복제 {pre['replication']}, 동기 상대 {pre['sync_names']}, "
+                  f"synchronous_commit {pre['synchronous_commit']}(덮어쓰기 {pre['sync_commit_overrides']}), 앱 db-2 TLS {pre['app_tls_db2']}")
         for p in problems:
             print(f"  문제: {p}")
         if not a.apply:
@@ -1223,6 +1619,12 @@ def main(argv=None, ops=None):
             scope = (f"워커 1대 장애 ({ops.via}): 발송 도중 대상 워커 재부팅, {a.count}건·초당 {a.rate:g}건. "
                      "RTO·부하 시험이 아님. Pod 재배치는 범위 밖.")
             title = f"워커 1대 장애 시험 (재부팅) RUN_ID={run_id}"
+        elif a.cmd == "db":
+            obs = run_db(ops, rec, a.count, a.rate, a.fault_after, a.drain_limit, run_id)
+            ok, checks = judge_db(obs)
+            scope = (f"DB primary 장애 → 수동 전환 ({ops.via}): 발송 도중 db-1 immediate 정지·차단 → db-2 승격. "
+                     f"{a.count}건·초당 {a.rate:g}건 + 시험 주문. 시간은 사람의 인지·판단을 뺀 절차 실행 시간. 끝 상태 db-2 단독 운영.")
+            title = f"DB 전환 시험 RUN_ID={run_id}"
         elif a.cmd == "s1":
             obs = run_s1(ops, rec, a.user, a.expect, a.hold, a.drain_limit, run_id)
             ok, checks = judge_s1(obs)

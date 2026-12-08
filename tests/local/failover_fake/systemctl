@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# 가짜 systemctl (전환 시험용): postgresql@16-<클러스터> 의 mask·unmask·is-enabled·start·stop 을 흉내 낸다
+# mask 상태는 /tmp/lk-fo-units/<서비스>.masked 파일로 둔다. mask 된 서비스의 start 는 실제 systemd 처럼 실패한다
+S=/tmp/lk-fo-units; mkdir -p "$S"
+case "$1" in
+  reload) [ "$2" = postgresql ] && exec pg_ctlcluster 16 "$LKCLUSTER" reload; exit 0 ;;
+esac
+cmd="$1"; unit="${2%.service}"; c="${unit#postgresql@16-}"
+case "$cmd" in
+  mask) touch "$S/$unit.masked" ;;
+  unmask) rm -f "$S/$unit.masked" ;;
+  is-enabled) if [ -f "$S/$unit.masked" ]; then echo masked; exit 1; else echo enabled; fi ;;
+  start) [ -f "$S/$unit.masked" ] && { echo "Failed to start $unit.service: Unit $unit.service is masked." >&2; exit 1; }
+         exec pg_ctlcluster 16 "$c" start ;;
+  stop) exec pg_ctlcluster 16 "$c" stop ;;
+  *) exit 0 ;;
+esac

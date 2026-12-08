@@ -1,0 +1,11 @@
+[23:32:05] RUN_ID=1208-233205 목표 100건, 이미지 sha256:2f4811e1af7c1cb27736d6f99ddc3b0fee81676610a9b9817fdff9d0ef22cbb7
+[23:32:08] 접수·조회 주소: lb (Nginx, https, 시험용 CA 로 인증서 검증) 경유 → 워커 3대 NodePort 로 분산
+[23:32:08] 1. k6 VM 준비 (가상환경, 발송 도구, 서명 키 파일)
+[23:32:14] 2. 발송 전 상태: {"counts":{"pending":0,"in_flight":0,"delivered":4064,"dead":0},"oldest_waiting_seconds":0.0}
+[23:32:14] 3. 발송 (서로 다른 이벤트 100건, 실행별 사용자 ID)
+[23:32:16] 4. 처리 완료 대기 (status-api, 최대 180초)
+[23:32:22]    처리 완료: 예, 발송 시작부터 7초, 상태: {"counts":{"pending":0,"in_flight":0,"delivered":4164,"dead":0},"oldest_waiting_seconds":0.0}
+[23:32:22]    표본 상태 조회: {"event_id":"pay_r1208233205_000000","status":"delivered","message":"지급 완료","attempts":1,"received_at":"2026-12-08T14:32:14.985237+00:00","delivered_at":"2026-12-08T14:32:16.264216+00:00"}
+[23:32:22] 5. 대조 Job (lk-audit, 읽기 전용 감사 계정, 목표 100건)
+[23:32:31]    대조 Job 종료 코드: 0
+[23:32:31] 6. 판정

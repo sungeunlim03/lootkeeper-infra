@@ -53,11 +53,31 @@
 | `python3 tests/cloud/faultrun.py bulk --fault net` | dispatcher → item-server 통신만 차단(NetworkPolicy) → 실제 전달 실패(지급 멈춤·대기열·재시도)로 판정 → 복구 → 전부 지급·대조 |
 | `python3 tests/cloud/faultrun.py s1 --user <새 ID> --expect 3` | S1 시연 진행: item-stop → 사람이 상점에서 구매 → 복구 → 주문별 지급 시각·대조. 단계마다 Enter, 캡처는 사람이 |
 | `python3 tests/cloud/faultrun.py node --node <워커 노드 이름>` | 워커 1대 장애: 결제 알림 1200건 발송 도중 대상 워커 재부팅(hostname 확인 뒤) → 노드·앱 Ready·대기열 2초 기록 → 새 boot_id 와 대상 노드 앱 재시작 뒤 2/2 복귀 확인 → 전부 지급·대조. 워커 ssh 는 지문을 두 경로로 맞춰 기록한 호스트 키(`/tmp/lk-worker-known-hosts`)로만 |
+| `python3 tests/cloud/faultrun.py db` | DB primary 장애 → 수동 전환: 장애 전 2xx 목록을 받아 저장한 뒤 db-1 차단·db-2 승격(`config/db/failover.sh`), 이 PC 의 서명된 시험 주문으로 접수·지급 재개 시각, 승격한 db-2 에 장애 전 2xx 목록 전부 있는지, 전부 지급·대조. 끝 상태는 db-2 단독 운영 |
 | `python3 tests/cloud/faultrun.py shop-reconcile --user <ID> --expect N` | 상점 발송 기록으로 그 사용자 주문을 주문 ID별로 대조 (장애 없음) |
 
 - 판정은 장애 명령의 출력이 아니라 실제로 보이는 것으로 한다: 장애 동안 지급 완료 수가 멈췄는지, 대기열이 미지급분만큼 늘었는지, 재시도 지표가 늘었는지, 복구 후 전부 지급되고 대조가 일치하는지
 - 발송 도중 장애는 발송 준비를 끝내고 이번 시험분이 실제로 지급되는 것을 본 뒤에 넣는다. 이전 발송이 남아 있으면 시작하지 않는다
 - 발송이 제한 시간(기본 N/속도 + 240초)을 넘기거나 오류·Ctrl-C 가 나면, 이번 발송을 끄고(꺼진 것 확인) 복구 명령을 한 번 실행한 뒤 실패로 끝난다. 결과는 `tests/cloud/results/<RUN_ID>/report.md`
+
+## DB 전환·재합류 (`config/db/failover.sh`)
+
+설계 문서 6-3 절을 단계 명령으로 만든 것. 모든 단계는 인자 없이 plan, `--apply` 로 적용·자동 판정. 결과: `evidence/12-08_DB전환_재합류_복귀.txt`.
+
+| 단계 | 하는 일 |
+|---|---|
+| `status` | 두 서버의 실행·역할·동기 상대·차단 상태·복제 연결 (읽기 전용) |
+| `prepare` | 두 서버에 같은 `.pgpass`(복제 계정) 설치, 두 방향 복제 접속(TLS verify-full) 시험 |
+| `fence-db1` | db-1 immediate 정지 + `start.conf=disabled` + systemd `mask` → 멈춤·상대에서 응답 없음 확인 |
+| `promote-db2` | 상대가 차단된 것을 확인한 뒤에만 승격 → 동기 상대 비움(단독 운영) → 5초 쓰기 확인 |
+| `rejoin-db1` | 옛 데이터 폴더를 옮기고 새 primary 에서 새로 복제(TLS) → standby 설정 → TLS streaming → 동기 상대 복귀 |
+| `switchover-to-db1` | 계획된 전환: 대기 0 → 현재 primary 정상 정지·차단 → 마지막 체크포인트 위치를 넘어 재생했는지 확인 → 승격 |
+| `unfence-db1` | 상대가 승격되지 않았을 때만 되살림 (승격 뒤에는 거부) |
+
+- 순서: `prepare` → `faultrun.py db`(fence-db1 + promote-db2) → `rejoin-db1` → (발송 멈춤·대기 0) `switchover-to-db1` → `rejoin-db2`
+- 어떤 단계도 실패했을 때 옛 primary 를 자동으로 켜지 않는다. 데이터 폴더는 지우지 않고 `.before-rejoin-<시각>` 으로 옮긴다
+- `pg_rewind` 는 쓰지 않는다 (wal_log_hints·데이터 체크섬이 꺼져 있음). DB 가 작아 새로 복제가 수 초
+- 로컬 시험: `bash tests/local/test_failover.sh` (PostgreSQL 16 두 클러스터 + 가짜 ssh, Linux·root), `python3 tests/local/test_faultrun_db.py` (Mac 가능)
 
 ## 백업·복원 시험
 

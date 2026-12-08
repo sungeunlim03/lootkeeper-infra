@@ -1,0 +1,838 @@
+{
+  "mode": "db",
+  "n": 1200,
+  "rate": 10.0,
+  "fault_after": 20.0,
+  "pre": {
+    "queue": {
+      "counts": {
+        "pending": 0,
+        "in_flight": 0,
+        "delivered": 2822,
+        "dead": 0
+      },
+      "oldest_waiting_seconds": 0.0
+    },
+    "retry_total": 285.0,
+    "item_ready": 2,
+    "ready": {
+      "receiver": 2,
+      "dispatcher": 2,
+      "status-api": 2,
+      "item-server": 2
+    },
+    "roles": {
+      "db-1": "f",
+      "db-2": "t"
+    },
+    "replication": "streaming|sync|true",
+    "sync_names": {
+      "db-1": "db2",
+      "db-2": ""
+    },
+    "synchronous_commit": "on",
+    "sync_commit_overrides": "0",
+    "app_tls_db2": "t|True"
+  },
+  "status_query_failures": 0,
+  "t_send_start": 1796739208.480012,
+  "pre_acked_count": 225,
+  "t_fault": 1796739237.38,
+  "t_fenced": 1796739238.854,
+  "t_promote_start": 1796739256.214,
+  "t_promoted": 1796739257.487,
+  "t_write_ok": 1796739260.479,
+  "pre_acked_missing_on_db2": [],
+  "send": {
+    "prefix": "ddf1208231306",
+    "sent_events": 1200,
+    "acked": 1200,
+    "not_acked": 0,
+    "requests": 1295,
+    "send_seconds": 119.94,
+    "rate": 10.0,
+    "started_at": 1796739209.12,
+    "ended_at": 1796739329.064,
+    "latency_p95_ms": 5011.0
+  },
+  "probes": [
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0000",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739208.479747,
+      "attempts": 1,
+      "acked_at": 1796739208.627074,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739211.081171
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0001",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739210.763615,
+      "attempts": 1,
+      "acked_at": 1796739210.9803479,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739213.288471
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0002",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739213.1723971,
+      "attempts": 1,
+      "acked_at": 1796739213.233056,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739215.52861
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0003",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739215.383637,
+      "attempts": 1,
+      "acked_at": 1796739215.476625,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739217.887516
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0004",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739217.588418,
+      "attempts": 1,
+      "acked_at": 1796739217.773974,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739220.291827
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0005",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739219.987783,
+      "attempts": 1,
+      "acked_at": 1796739220.092384,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739220.444936
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0006",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739222.4501162,
+      "attempts": 1,
+      "acked_at": 1796739222.516154,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739222.597705
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0007",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739224.6029198,
+      "attempts": 1,
+      "acked_at": 1796739224.711644,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739224.790752
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0008",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739226.795604,
+      "attempts": 1,
+      "acked_at": 1796739226.901547,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739227.001944
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0009",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739229.005086,
+      "attempts": 1,
+      "acked_at": 1796739229.079544,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739229.152575
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0010",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739231.155495,
+      "attempts": 1,
+      "acked_at": 1796739231.229386,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739233.450149
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0011",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739233.337423,
+      "attempts": 1,
+      "acked_at": 1796739233.39949,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739235.6392808
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0012",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739235.517758,
+      "attempts": 1,
+      "acked_at": 1796739235.577666,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739237.896449
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0013",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739237.698731,
+      "attempts": 1,
+      "acked_at": 1796739237.787783,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739269.7393138
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0014",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739245.1852238,
+      "attempts": 3,
+      "acked_at": 1796739269.646147,
+      "last_status": 200,
+      "codes": [
+        503,
+        503,
+        200
+      ],
+      "delivered_at": 1796739269.792209
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0015",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739271.797445,
+      "attempts": 1,
+      "acked_at": 1796739271.866102,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739271.949745
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0016",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739273.954997,
+      "attempts": 1,
+      "acked_at": 1796739274.0242481,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739274.09198
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0017",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739276.093554,
+      "attempts": 1,
+      "acked_at": 1796739276.221385,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739278.628035
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0018",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739278.306201,
+      "attempts": 1,
+      "acked_at": 1796739278.427872,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739278.782021
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0019",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739280.786096,
+      "attempts": 1,
+      "acked_at": 1796739280.854093,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739283.125508
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0020",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739282.91619,
+      "attempts": 1,
+      "acked_at": 1796739282.986921,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739285.5250728
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0021",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739285.2872949,
+      "attempts": 1,
+      "acked_at": 1796739285.3824708,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739285.6282308
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0022",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739287.6292238,
+      "attempts": 1,
+      "acked_at": 1796739287.751094,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739290.1010208
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0023",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739289.852032,
+      "attempts": 1,
+      "acked_at": 1796739289.9251468,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739290.2425978
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0024",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739292.247124,
+      "attempts": 1,
+      "acked_at": 1796739292.33308,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739294.656682
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0025",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739294.398932,
+      "attempts": 1,
+      "acked_at": 1796739294.528676,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739294.9505
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0026",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739296.952018,
+      "attempts": 1,
+      "acked_at": 1796739297.0473468,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739297.09936
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0027",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739299.10195,
+      "attempts": 1,
+      "acked_at": 1796739299.212418,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739299.334379
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0028",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739301.338912,
+      "attempts": 1,
+      "acked_at": 1796739301.489229,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739301.6401129
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0029",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739303.6426098,
+      "attempts": 1,
+      "acked_at": 1796739303.786613,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739306.1168158
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0030",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739305.913103,
+      "attempts": 1,
+      "acked_at": 1796739306.02302,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739308.5035331
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0031",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739308.300533,
+      "attempts": 1,
+      "acked_at": 1796739308.4556422,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739308.565832
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0032",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739310.571042,
+      "attempts": 1,
+      "acked_at": 1796739310.6358862,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739310.729803
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0033",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739312.732584,
+      "attempts": 1,
+      "acked_at": 1796739312.797627,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739312.887412
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0034",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739314.888989,
+      "attempts": 1,
+      "acked_at": 1796739314.9530082,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739315.031211
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0035",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739317.036408,
+      "attempts": 1,
+      "acked_at": 1796739317.111799,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739317.1735198
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0036",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739319.17874,
+      "attempts": 1,
+      "acked_at": 1796739319.266849,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739321.499487
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0037",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739321.3390179,
+      "attempts": 1,
+      "acked_at": 1796739321.409709,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739321.5897238
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0038",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739323.5920472,
+      "attempts": 1,
+      "acked_at": 1796739323.661655,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739323.7533782
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0039",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739325.758541,
+      "attempts": 1,
+      "acked_at": 1796739325.8625002,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739325.984812
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0040",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739327.989003,
+      "attempts": 1,
+      "acked_at": 1796739328.086208,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739328.304723
+    },
+    {
+      "event": {
+        "event_id": "pay_ddf1208231306p_0041",
+        "game_id": "game-a",
+        "user_id": "user_ddf1208231306_probe",
+        "item_id": "gem_pack_100",
+        "qty": 1
+      },
+      "first_sent": 1796739330.309761,
+      "attempts": 1,
+      "acked_at": 1796739330.495789,
+      "last_status": 200,
+      "codes": [
+        200
+      ],
+      "delivered_at": 1796739332.6198661
+    }
+  ],
+  "t_drained": 1796739333.1066601,
+  "drained": true,
+  "q_end": {
+    "counts": {
+      "pending": 0,
+      "in_flight": 0,
+      "delivered": 4064,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 0.0
+  },
+  "ledger_stats": {
+    "events": 1200,
+    "acked": 1200,
+    "retried_events": 20,
+    "max_attempts": 6
+  },
+  "lb": {
+    "webhook_requests": 1339,
+    "client_status": {
+      "200": 1242,
+      "503": 97
+    },
+    "retried_to_other_node": 0,
+    "worker_tries": 0,
+    "worker_failed": 0,
+    "worker_fail_span_lb_clock": null
+  },
+  "reconcile_rc": 0,
+  "reconcile": {
+    "ledger_events": 1242,
+    "acked_by_receiver": 1242,
+    "not_acked": 0,
+    "stored_events": 1242,
+    "acked_but_missing_in_events": [],
+    "event_field_mismatch": [],
+    "delivered": 1242,
+    "not_delivered": [],
+    "granted": 1242,
+    "acked_but_not_granted": [],
+    "grant_field_mismatch": [],
+    "status_counts": {
+      "delivered": 1242
+    },
+    "max_attempts": 2,
+    "events_with_retries": 1,
+    "inventory_mismatch": [],
+    "ok": true,
+    "expectation": {
+      "target": 1242,
+      "counts": {
+        "ledger_events": 1242,
+        "acked_by_receiver": 1242,
+        "stored_events": 1242,
+        "delivered": 1242,
+        "granted": 1242
+      },
+      "mismatch": {},
+      "ok": true
+    }
+  },
+  "n_probe": 42
+}

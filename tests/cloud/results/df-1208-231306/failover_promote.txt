@@ -1,0 +1,23 @@
+
+== 현재 상태 (읽기 전용)
+[db1] 실행=down, recovery=-, 동기 상대='?', start.conf=disabled, 서비스=masked
+     복제 연결(이 서버가 primary 일 때):  
+[db2] 실행=online, recovery=t, 동기 상대='', start.conf=auto, 서비스=enabled-runtime
+     복제 연결(이 서버가 primary 일 때): 
+
+== 승격 전 확인: 상대 db1 차단
+  db1: 실행=down, start.conf=disabled, 서비스=masked, 상대 서버에서 pg_isready 종료 코드=2 (2 = 응답 없음)
+
+== db2 승격
+T_PROMOTE_START 1796739256.214
+T_PROMOTED 1796739257.487
+  [OK] 동기 상대 비움 → 단독 운영 모드 (이 동안 데이터는 db2 한 곳에만 있음)
+T_WRITE_OK 1796739260.479
+  [OK] 5초 안에 쓰기 성공
+
+== 끝 상태
+[db1] 실행=down, recovery=-, 동기 상대='?', start.conf=disabled, 서비스=masked
+     복제 연결(이 서버가 primary 일 때):  
+[db2] 실행=online, recovery=f, 동기 상대='', start.conf=auto, 서비스=enabled-runtime
+     복제 연결(이 서버가 primary 일 때): 
+판정: 통과 (promote db2)
