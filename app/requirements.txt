@@ -4,3 +4,4 @@ psycopg[binary]==3.3.9
 psycopg-pool==3.3.3
 httpx==0.29.0
 prometheus-client==0.26.0
+redis==8.2.0

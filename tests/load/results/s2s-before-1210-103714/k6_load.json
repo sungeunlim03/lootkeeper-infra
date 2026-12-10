@@ -1,0 +1,84 @@
+{
+  "steps": [
+    {
+      "name": "st0_100",
+      "reqs": 6001,
+      "dropped": 0,
+      "failed_rate": 0,
+      "p50": 12.842198,
+      "p95": 15.812621,
+      "p99": 18.347075,
+      "max": 24.962985,
+      "cache_hit_rate": 0,
+      "cache": {
+        "hit": 0,
+        "miss": 0,
+        "off": 0,
+        "error": 0,
+        "skipped": 0,
+        "bypass": 0
+      }
+    },
+    {
+      "name": "st1_300",
+      "reqs": 18001,
+      "dropped": 0,
+      "failed_rate": 0,
+      "p50": 9.352269,
+      "p95": 12.72055,
+      "p99": 15.047557,
+      "max": 38.939128,
+      "cache_hit_rate": 0,
+      "cache": {
+        "hit": 0,
+        "miss": 0,
+        "off": 0,
+        "error": 0,
+        "skipped": 0,
+        "bypass": 0
+      }
+    },
+    {
+      "name": "st2_600",
+      "reqs": 35967,
+      "dropped": 34,
+      "failed_rate": 0,
+      "p50": 10.089203,
+      "p95": 60.48002689999995,
+      "p99": 82.47026427999991,
+      "max": 170.085163,
+      "cache_hit_rate": 0,
+      "cache": {
+        "hit": 0,
+        "miss": 0,
+        "off": 0,
+        "error": 0,
+        "skipped": 0,
+        "bypass": 0
+      }
+    },
+    {
+      "name": "st3_1000",
+      "reqs": 110954,
+      "dropped": 69047,
+      "failed_rate": 0,
+      "p50": 628.3144924999999,
+      "p95": 970.50287365,
+      "p99": 1049.2872062200001,
+      "max": 1255.827152,
+      "cache_hit_rate": 0,
+      "cache": {
+        "hit": 0,
+        "miss": 0,
+        "off": 0,
+        "error": 0,
+        "skipped": 0,
+        "bypass": 0
+      }
+    }
+  ],
+  "setup": {
+    "ids": 4000,
+    "t0": 1796866658.811
+  }
+}

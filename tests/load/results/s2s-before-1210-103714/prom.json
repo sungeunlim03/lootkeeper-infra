@@ -1,0 +1,94 @@
+{
+  "st0_100": {
+    "status_p95": 0.009838709677419354,
+    "status_p50": 0.0075272241627285805,
+    "status_requests": 5300.0,
+    "status_results": {
+      "found": 5300,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.02420212765957447,
+    "pod_cpu_avg": {
+      "receiver/szfp9": 0.04,
+      "dispatcher/wmqgt": 0.019,
+      "status-api/jhr2h": 0.004,
+      "status-api/cdjpv": 0.208,
+      "receiver/j49d9": 0.003,
+      "dispatcher/hrpqt": 0.014
+    },
+    "cache": {},
+    "stale_checks": {},
+    "stale_age_p95": null,
+    "range_s": 53
+  },
+  "st1_300": {
+    "status_p95": 0.0095582755075816,
+    "status_p50": 0.005166409663325623,
+    "status_requests": 16101.400000000001,
+    "status_results": {
+      "found": 16101,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.02385931558935361,
+    "pod_cpu_avg": {
+      "receiver/szfp9": 0.025,
+      "dispatcher/wmqgt": 0.015,
+      "status-api/jhr2h": 0.246,
+      "status-api/cdjpv": 0.277,
+      "receiver/j49d9": 0.003,
+      "dispatcher/hrpqt": 0.013
+    },
+    "cache": {},
+    "stale_checks": {},
+    "stale_age_p95": null,
+    "range_s": 53
+  },
+  "st2_600": {
+    "status_p95": 0.01869400452488686,
+    "status_p50": 0.005597517975663716,
+    "status_requests": 31809.54,
+    "status_results": {
+      "found": 31810,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.023922155688622757,
+    "pod_cpu_avg": {
+      "receiver/szfp9": 0.026,
+      "dispatcher/wmqgt": 0.015,
+      "status-api/jhr2h": 0.486,
+      "status-api/cdjpv": 0.5,
+      "receiver/j49d9": 0.003,
+      "dispatcher/hrpqt": 0.013
+    },
+    "cache": {},
+    "stale_checks": {},
+    "stale_age_p95": null,
+    "range_s": 53
+  },
+  "st3_1000": {
+    "status_p95": 0.08692697130265989,
+    "status_p50": 0.00863756555944056,
+    "status_requests": 106195.54117647058,
+    "status_results": {
+      "found": 106196,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024126290201116334,
+    "pod_cpu_avg": {
+      "receiver/szfp9": 0.025,
+      "dispatcher/wmqgt": 0.016,
+      "status-api/jhr2h": 0.497,
+      "status-api/cdjpv": 0.5,
+      "receiver/j49d9": 0.006,
+      "dispatcher/hrpqt": 0.014
+    },
+    "cache": {},
+    "stale_checks": {},
+    "stale_age_p95": null,
+    "range_s": 173
+  }
+}

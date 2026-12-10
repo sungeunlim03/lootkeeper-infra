@@ -19,7 +19,7 @@ output "next_steps" {
 }
 
 output "vm_ips" {
-  description = "클러스터 밖 VM 의 사설 IP (db-1, db-2, lb, k6, 복원 시험 중에는 restore 도)"
+  description = "클러스터 밖 VM 의 사설 IP (db-1, db-2, lb, k6, cache, 복원 시험 중에는 restore 도)"
   value = merge(
     { for k, v in cloudstack_instance.vm : k => v.ip_address },
     { for v in cloudstack_instance.restore : "restore" => v.ip_address },

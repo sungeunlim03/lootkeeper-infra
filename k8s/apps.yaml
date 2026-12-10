@@ -91,6 +91,9 @@ spec:
             - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
             - {name: ITEM_SERVER_URL, value: "http://item-server.game.svc.cluster.local:8080"}
             - {name: METRICS_PORT, value: "9100"}
+            # 재시도 한도 (12/10, 기본 20 → 40). 백오프(최대 60초 × 0.5~1) 대기 합: 20회 최소 약 7.0분(10분 장애 중 dead 가능),
+            # 40회 최소 약 17.0분·평균 약 25.5분. 10분 장애 동안 일어날 수 있는 시도는 계산상 최대 25회라 복구 때 15회 이상 남는다
+            - {name: MAX_ATTEMPTS, value: "40"}
           ports: [{containerPort: 9100, name: metrics}]
           volumeMounts:
             - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
@@ -140,9 +143,18 @@ spec:
             - {name: DB_HOSTS, valueFrom: {configMapKeyRef: {name: lk-db, key: hosts}}}
             - {name: LK_DB_DSN, value: "host=$(DB_HOSTS) port=5432 dbname=lootkeeper user=lk_status target_session_attrs=read-write connect_timeout=3 sslmode=verify-full sslrootcert=/var/run/lk/ca/ca.crt"}
             - {name: DB_PASSWORD_FILE, value: /var/run/lk/db/password}
+            # 조회 캐시 (Redis, cache VM). CACHE_MODE 는 deploy.sh 가 채움 (CACHE_MODE=on|off, 기본 off) — 부하 시험 OFF/ON 비교용
+            # 주소·비밀번호는 deploy.sh prepare 가 만드는 ConfigMap lk-cache·Secret lk-status-cache (없어도 off 로는 뜨도록 optional)
+            - {name: CACHE_MODE, value: "CACHE_MODE_VALUE"}
+            - {name: CACHE_HOST, valueFrom: {configMapKeyRef: {name: lk-cache, key: host, optional: true}}}
+            - {name: CACHE_PASSWORD_FILE, value: /var/run/lk/cache/password}
+            - {name: CACHE_CA_FILE, value: /var/run/lk/ca/ca.crt}
+            - {name: CACHE_TTL_FINAL, value: "60"}
+            - {name: CACHE_TTL_OPEN, value: "5"}
           volumeMounts:
             - {name: db-password, mountPath: /var/run/lk/db, readOnly: true}
             - {name: db-ca, mountPath: /var/run/lk/ca, readOnly: true}
+            - {name: cache-password, mountPath: /var/run/lk/cache, readOnly: true}
             - {name: tmp, mountPath: /tmp}
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5, failureThreshold: 2}
           livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, failureThreshold: 3}
@@ -156,6 +168,7 @@ spec:
       volumes:
         - {name: db-password, secret: {secretName: lk-status-db, defaultMode: 0440}}
         - {name: db-ca, configMap: {name: lk-db-ca}}
+        - {name: cache-password, secret: {secretName: lk-status-cache, defaultMode: 0440, optional: true}}
         - {name: tmp, emptyDir: {}}
 ---
 apiVersion: apps/v1

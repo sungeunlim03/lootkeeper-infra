@@ -13,6 +13,7 @@ k8s/deploy.sh plan (가짜 ssh·scp·kubectl): 클러스터를 바꾸지 않고 
 | K6 kubectl diff 오류 | 종료 코드 0 이 아님 |
 | K7 IMAGE 형식 오류 | 원격 호출 전에 중단 |
 | K8 대시보드 ConfigMap diff 오류 | 종료 코드 0 이 아님 |
+| K20 CACHE_MODE (12/10) | 없으면 off, on 이면 on 으로 채운 파일로 비교 (자리표시자 CACHE_MODE_VALUE 가 남지 않음). 그 밖의 값은 원격 호출 전에 중단 |
 
 deploy.sh rules (Prometheus 기록 규칙 확인, 가짜 ssh·kubectl·sleep, 규칙 응답은 저장소 규칙 이름으로 만든다)
 | 경우 | 기대 |
@@ -102,7 +103,7 @@ FAKE_SLEEP = "#!/usr/bin/env bash\nexit 0\n"
 IMG = "ghcr.io/x/lootkeeper@sha256:" + "a" * 64
 
 
-def run_plan(image=IMG, apps_rc="1", dash_rc="0"):
+def run_plan(image=IMG, apps_rc="1", dash_rc="0", cache_mode=None):
     with tempfile.TemporaryDirectory() as d:
         for name, body in (("ssh", PLAN_FAKE_SSH), ("scp", PLAN_FAKE_SCP), ("kubectl", PLAN_FAKE_KUBECTL)):
             f = Path(d) / name
@@ -113,6 +114,9 @@ def run_plan(image=IMG, apps_rc="1", dash_rc="0"):
         log = Path(d) / "calls.log"
         env = {**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "HOME": str(home), "CTRL": "fake", "IMAGE": image,
                "FAKE_LOG": str(log), "FAKE_APPS_RC": apps_rc, "FAKE_DASH_RC": dash_rc}
+        env.pop("CACHE_MODE", None)
+        if cache_mode is not None:
+            env["CACHE_MODE"] = cache_mode
         r = subprocess.run(["bash", str(ROOT / "k8s" / "deploy.sh"), "plan"], env=env, capture_output=True, text=True,
                            timeout=30)
         seen = {f.name[5:]: f.read_text() for f in home.glob("seen-*")}
@@ -192,11 +196,18 @@ def main():
     sha = re.search(r"lootkeeper/config-sha256: ([0-9a-f]{64})", prom)
     check("K5 plan 차이 있음", rc == 0 and only_read and calls.count("diff -f") == 6 and IMG in seen.get("plan-apps.yaml", "")
           and "IMAGE_REF" not in seen.get("plan-apps.yaml", "x") and "IMAGE_PROMETHEUS" not in prom
+          and "CACHE_MODE_VALUE" not in seen.get("plan-apps.yaml", "x")
+          and '{name: CACHE_MODE, value: "off"}' in seen.get("plan-apps.yaml", "")
           and "PROM_CONFIG_SHA" not in prom and sha is not None and "@sha256:" in prom
           and "plan-grafana-dashboards.yaml" in seen and "차이가 있는 파일 1개" in out,
           f"종료 코드 {rc}, diff {calls.count('diff -f')}회, 비교한 파일 {sorted(seen)}")
     rc, out, calls, _ = run_plan(apps_rc="2")
     check("K6 plan diff 오류", rc != 0 and "kubectl diff 실패" in out, f"종료 코드 {rc}")
+    rc, out, calls, seen = run_plan(cache_mode="on")
+    rc2, out2, calls2, _ = run_plan(cache_mode="yes")
+    check("K20 CACHE_MODE", rc == 0 and '{name: CACHE_MODE, value: "on"}' in seen.get("plan-apps.yaml", "")
+          and rc2 == 1 and "CACHE_MODE 는 on 또는 off" in out2 and calls2 == "",
+          f"on → 종료 코드 {rc}, 잘못된 값 → 종료 코드 {rc2}, 원격 호출 {len(calls2)}자")
     rc, out, calls, _ = run_plan(image="ghcr.io/x/lootkeeper:latest")
     check("K7 plan IMAGE 형식 오류", rc == 1 and not calls and "digest" in out, f"종료 코드 {rc}")
     rc, out, calls, _ = run_plan(dash_rc="2")

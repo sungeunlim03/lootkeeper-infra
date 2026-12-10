@@ -1,0 +1,334 @@
+{
+  "mode": "steps",
+  "label": "smoke",
+  "steps": [
+    {
+      "name": "st0_5",
+      "rate": 5.0,
+      "offset": 0.0,
+      "dur": 20.0
+    },
+    {
+      "name": "st1_10",
+      "rate": 10.0,
+      "offset": 20.0,
+      "dur": 20.0
+    }
+  ],
+  "pre": {
+    "dead": 0,
+    "k6": "k6 v2.4.0 (commit/dd9395906d, go1.26.11, linux/amd64)",
+    "primary": "db-1",
+    "max_attempts": null,
+    "cache_observed": "없음",
+    "redis": null
+  },
+  "ids": {
+    "count": 4000,
+    "file": "ids-s2.txt"
+  },
+  "redis_stop": null,
+  "k6": {
+    "rc": 0,
+    "summary": {
+      "steps": [
+        {
+          "name": "st0_5",
+          "reqs": 101,
+          "dropped": 0,
+          "failed_rate": 0,
+          "p50": 14.933788,
+          "p95": 19.273569,
+          "p99": 20.889176,
+          "max": 22.700195,
+          "cache_hit_rate": 0,
+          "cache": {
+            "hit": 0,
+            "miss": 0,
+            "off": 0,
+            "error": 0,
+            "skipped": 0,
+            "bypass": 0
+          }
+        },
+        {
+          "name": "st1_10",
+          "reqs": 201,
+          "dropped": 0,
+          "failed_rate": 0,
+          "p50": 14.686595,
+          "p95": 17.269529,
+          "p99": 40.145331,
+          "max": 51.724192,
+          "cache_hit_rate": 0,
+          "cache": {
+            "hit": 0,
+            "miss": 0,
+            "off": 0,
+            "error": 0,
+            "skipped": 0,
+            "bypass": 0
+          }
+        }
+      ],
+      "setup": {
+        "t0": 1796863946.614,
+        "ids": 4000
+      }
+    },
+    "launch_to_t0_s": 0.101
+  },
+  "bg": {
+    "sent": 80,
+    "acked": 80,
+    "p95_ms_provider": 36.9,
+    "prefix": "s2w293135"
+  },
+  "post": {
+    "waiting": 0,
+    "dead": 0,
+    "drained": true
+  },
+  "clocks": {
+    "lb": {
+      "minus_k6_s": 0.037,
+      "error_s": 0.684
+    },
+    "db": {
+      "minus_k6_s": 0.089,
+      "error_s": 0.778
+    },
+    "prom": {
+      "minus_k6_s": 0.057,
+      "error_s": 0.586
+    }
+  },
+  "cpu": {
+    "k6": {
+      "st0_5": {
+        "rows": 13,
+        "expected_rows": 13,
+        "busy_avg": 2.5,
+        "busy_max": 5.9,
+        "steal_avg": 0.0,
+        "iowait_avg": 0.3,
+        "pg_samples": 0,
+        "pg_errors": 0
+      },
+      "st1_10": {
+        "rows": 13,
+        "expected_rows": 13,
+        "busy_avg": 2.7,
+        "busy_max": 4.0,
+        "steal_avg": 0.0,
+        "iowait_avg": 0.1,
+        "pg_samples": 0,
+        "pg_errors": 0
+      }
+    },
+    "lb": {
+      "st0_5": {
+        "rows": 13,
+        "expected_rows": 13,
+        "busy_avg": 0.9,
+        "busy_max": 2.0,
+        "steal_avg": 0.0,
+        "iowait_avg": 0.3,
+        "pg_samples": 0,
+        "pg_errors": 0
+      },
+      "st1_10": {
+        "rows": 13,
+        "expected_rows": 13,
+        "busy_avg": 1.0,
+        "busy_max": 2.0,
+        "steal_avg": 0.0,
+        "iowait_avg": 0.1,
+        "pg_samples": 0,
+        "pg_errors": 0
+      }
+    },
+    "db": {
+      "st0_5": {
+        "rows": 13,
+        "expected_rows": 13,
+        "busy_avg": 2.3,
+        "busy_max": 5.2,
+        "steal_avg": 0.0,
+        "iowait_avg": 1.1,
+        "pg_samples": 3,
+        "pg_errors": 0,
+        "db_tps": 29.9,
+        "db_rows_fetched_per_s": 50.2,
+        "db_backends_max": 9
+      },
+      "st1_10": {
+        "rows": 13,
+        "expected_rows": 13,
+        "busy_avg": 2.6,
+        "busy_max": 6.1,
+        "steal_avg": 0.0,
+        "iowait_avg": 0.9,
+        "pg_samples": 3,
+        "pg_errors": 0,
+        "db_tps": 40.2,
+        "db_rows_fetched_per_s": 41.1,
+        "db_backends_max": 10
+      }
+    }
+  },
+  "lb": {
+    "st0_5": {
+      "status": {
+        "count": 65,
+        "codes": {
+          "200": 65
+        },
+        "rt_p50": 0.013,
+        "rt_p95": 0.016,
+        "rt_p99": 0.018,
+        "rt_max": 0.018,
+        "urt_p95": 0.016,
+        "retried": 0,
+        "nodes": {
+          "n1": 22,
+          "n2": 22,
+          "n4": 21
+        }
+      },
+      "webhook": {
+        "count": 26,
+        "codes": {
+          "200": 26
+        },
+        "rt_p50": 0.022,
+        "rt_p95": 0.024,
+        "rt_p99": 0.024,
+        "rt_max": 0.024,
+        "urt_p95": 0.024,
+        "retried": 0,
+        "nodes": {
+          "n3": 9,
+          "n5": 9,
+          "n6": 8
+        }
+      }
+    },
+    "st1_10": {
+      "status": {
+        "count": 130,
+        "codes": {
+          "200": 130
+        },
+        "rt_p50": 0.013,
+        "rt_p95": 0.015,
+        "rt_p99": 0.05,
+        "rt_max": 0.05,
+        "urt_p95": 0.016,
+        "retried": 0,
+        "nodes": {
+          "n4": 44,
+          "n1": 43,
+          "n2": 43
+        }
+      },
+      "webhook": {
+        "count": 26,
+        "codes": {
+          "200": 26
+        },
+        "rt_p50": 0.021,
+        "rt_p95": 0.022,
+        "rt_p99": 0.023,
+        "rt_max": 0.023,
+        "urt_p95": 0.023,
+        "retried": 0,
+        "nodes": {
+          "n5": 9,
+          "n6": 9,
+          "n3": 8
+        }
+      }
+    }
+  },
+  "prom": {
+    "st0_5": {
+      "status_p95": 0.01275000000000001,
+      "status_p50": 0.007611111111111112,
+      "status_requests": 63.7,
+      "status_results": {
+        "found": 64,
+        "not_found": 0,
+        "unavailable": 0
+      },
+      "webhook_p95": 0.02425,
+      "pod_cpu_avg": {
+        "receiver/szfp9": 0.008,
+        "dispatcher/wmqgt": 0.008,
+        "status-api/jhr2h": 0.011,
+        "status-api/cdjpv": 0.012,
+        "receiver/j49d9": 0.009,
+        "dispatcher/hrpqt": 0.01
+      },
+      "cache": {},
+      "stale_checks": {},
+      "stale_age_p95": null,
+      "range_s": 13
+    },
+    "st1_10": {
+      "status_p95": 0.00984020618556701,
+      "status_p50": 0.0074742268041237125,
+      "status_requests": 132.60000000000002,
+      "status_results": {
+        "found": 133,
+        "not_found": 0,
+        "unavailable": 0
+      },
+      "webhook_p95": 0.02425,
+      "pod_cpu_avg": {
+        "receiver/szfp9": 0.008,
+        "dispatcher/wmqgt": 0.008,
+        "status-api/jhr2h": 0.016,
+        "status-api/cdjpv": 0.026,
+        "receiver/j49d9": 0.01,
+        "dispatcher/hrpqt": 0.009
+      },
+      "cache": {},
+      "stale_checks": {},
+      "stale_age_p95": null,
+      "range_s": 13
+    }
+  },
+  "db": {
+    "st0_5": {
+      "received": 26,
+      "delivered": 26,
+      "p50": 0.236,
+      "p95": 0.489,
+      "p99": 0.499,
+      "max": 0.5
+    },
+    "st1_10": {
+      "received": 26,
+      "delivered": 26,
+      "p50": 0.278,
+      "p95": 0.493,
+      "p99": 0.508,
+      "max": 0.511
+    }
+  },
+  "reconcile": [
+    {
+      "name": "c1",
+      "expect": 80,
+      "rc": 0
+    }
+  ],
+  "restarts": {
+    "receiver": 0,
+    "dispatcher": 0,
+    "status-api": 0,
+    "item-server": 0
+  },
+  "grafana": "Grafana 시간 범위(Prometheus 시계, KST): 2026-12-10 09:51:56 ~ 2026-12-10 09:53:36"
+}

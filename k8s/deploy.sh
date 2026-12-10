@@ -27,6 +27,10 @@ STEP="${1:?단계 필요: prepare | pull-test | selfcheck | plan | apps | shop |
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 "cloud@$CTRL")
 
+# 조회 캐시 켜기/끄기 (status-api 의 CACHE_MODE). 부하 시험의 OFF/ON 비교를 같은 이미지로 하려고 배포할 때 고른다
+CACHE_MODE="${CACHE_MODE:-off}"
+case "$CACHE_MODE" in on|off) ;; *) echo "중단: CACHE_MODE 는 on 또는 off (지금: $CACHE_MODE)"; exit 1 ;; esac
+
 need_image() {
   [[ "${IMAGE:-}" =~ ^ghcr\.io/[a-z0-9._-]+/lootkeeper@sha256:[0-9a-f]{64}$ ]] \
     || { echo "중단: IMAGE 는 digest 로 고정한 주소여야 합니다 (ghcr.io/<owner>/lootkeeper@sha256:...)"; exit 1; }
@@ -187,6 +191,18 @@ case "$STEP" in
     else
       echo "  (AUDIT_PW 없음: lk-audit/lk-audit-db 는 add-audit-role.sh 적용 후 prepare 를 다시 실행하면 생김)"
     fi
+    echo "== 조회 캐시 주소·비밀번호 (cache VM 이 있고 secrets/redis.env 가 있을 때만, config/cache/setup-redis.sh 가 만든 값)"
+    CACHE_IP=$(echo "$VMS" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("cache", ""))')
+    RD_ENV="$ROOT/secrets/redis.env"
+    if [ -n "$CACHE_IP" ] && [ -f "$RD_ENV" ]; then
+      git -C "$ROOT" check-ignore -q "$RD_ENV" || { echo "중단: $RD_ENV 가 Git 무시 대상이 아닙니다"; exit 1; }
+      # shellcheck disable=SC1090
+      . "$RD_ENV"
+      "${SSH[@]}" "kubectl -n lootkeeper create configmap lk-cache --from-literal=host=$CACHE_IP --dry-run=client -o yaml | kubectl apply -f - >/dev/null && echo '  ConfigMap lootkeeper/lk-cache 적용'"
+      put_secret lootkeeper lk-status-cache password "$REDIS_STATUS_PW"
+    else
+      echo "  (cache VM 또는 secrets/redis.env 없음: 건너뜀. status-api 는 CACHE_MODE=off 로만 쓸 수 있음)"
+    fi
     echo "== 확인 (값은 출력하지 않고 이름과 키 이름만)"
     "${SSH[@]}" "bash ~/lk-k8s/checks/list-secrets.sh"
     ;;
@@ -211,7 +227,7 @@ case "$STEP" in
           kubectl -n monitoring create configmap grafana-dashboards --from-file=lootkeeper.json=\$HOME/lk-k8s/monitoring/dashboard-lootkeeper.json --dry-run=client -o yaml > \$p \\
             || { echo '대시보드 ConfigMap 만들기 실패' >&2; exit 2; }
         else
-          sed -e 's#IMAGE_REF#$IMAGE#' $SEDS ~/lk-k8s/\$f > \$p
+          sed -e 's#IMAGE_REF#$IMAGE#' -e 's#CACHE_MODE_VALUE#$CACHE_MODE#' $SEDS ~/lk-k8s/\$f > \$p
         fi
         rc=0; kubectl diff -f \$p || rc=\$?
         case \$rc in 0) echo '   (차이 없음)' ;; 1) n=\$((n+1)) ;; *) echo \"kubectl diff 실패: \$f (종료 코드 \$rc)\" >&2; exit 2 ;; esac
@@ -220,7 +236,8 @@ case "$STEP" in
     ;;
   apps)
     need_image; sync_manifests
-    "${SSH[@]}" "sed 's#IMAGE_REF#$IMAGE#' ~/lk-k8s/apps.yaml | kubectl apply -f -"
+    echo "== 조회 캐시 CACHE_MODE=$CACHE_MODE"
+    "${SSH[@]}" "sed -e 's#IMAGE_REF#$IMAGE#' -e 's#CACHE_MODE_VALUE#$CACHE_MODE#' ~/lk-k8s/apps.yaml | kubectl apply -f -"
     for d in lootkeeper/receiver lootkeeper/dispatcher lootkeeper/status-api game/item-server; do
       "${SSH[@]}" "kubectl -n ${d%%/*} rollout status deploy/${d##*/} --timeout=180s"
     done

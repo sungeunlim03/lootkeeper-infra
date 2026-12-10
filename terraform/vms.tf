@@ -2,16 +2,19 @@
 #   db-1, db-2 : PostgreSQL (Medium). 복제 설정은 config/ 의 스크립트로 한다
 #   lb         : Nginx (Small). 워커 NodePort 로 분산
 #   k6         : 모의 결제사·부하 발생기 (Small)
+#   cache      : 상태 조회 캐시 Redis (Small, 12/10 추가). 설정은 config/cache/setup-redis.sh (TLS·ACL·ufw)
+#                캐시는 원본이 아니라서 디스크 저장을 끄고 1대만 둔다 → 죽어도 status-api 가 DB 로 조회 (가용성 영향 없음)
 # Terraform 은 VM 생성까지만 맡고, 서버 안 설정은 스크립트로 한다(프로비저닝과 구성 관리 분리).
 
 locals {
   ssh_public_key = trimspace(file(pathexpand(var.ssh_public_key_path)))
 
   vms = {
-    "db-1" = { offering = data.cloudstack_service_offering.medium.id, packages = ["postgresql", "postgresql-contrib", "ufw"] }
-    "db-2" = { offering = data.cloudstack_service_offering.medium.id, packages = ["postgresql", "postgresql-contrib", "ufw"] }
-    "lb"   = { offering = data.cloudstack_service_offering.small.id, packages = ["nginx", "ufw"] }
-    "k6"   = { offering = data.cloudstack_service_offering.small.id, packages = ["python3-venv", "ufw"] }
+    "db-1"  = { offering = data.cloudstack_service_offering.medium.id, packages = ["postgresql", "postgresql-contrib", "ufw"] }
+    "db-2"  = { offering = data.cloudstack_service_offering.medium.id, packages = ["postgresql", "postgresql-contrib", "ufw"] }
+    "lb"    = { offering = data.cloudstack_service_offering.small.id, packages = ["nginx", "ufw"] }
+    "k6"    = { offering = data.cloudstack_service_offering.small.id, packages = ["python3-venv", "ufw"] }
+    "cache" = { offering = data.cloudstack_service_offering.small.id, packages = ["redis-server", "ufw"] }
   }
 }
 
