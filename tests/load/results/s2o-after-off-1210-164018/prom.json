@@ -1,0 +1,104 @@
+{
+  "peak": {
+    "status_p95": null,
+    "status_p50": null,
+    "status_requests": 0.0,
+    "status_results": {
+      "found": 0,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024377278865631333,
+    "pod_cpu_avg": {
+      "status-api/46hqg": 0.005,
+      "dispatcher/xtc7k": 0.005,
+      "receiver/gg79s": 0.059,
+      "dispatcher/7qtwq": 0.007,
+      "status-api/pjsjb": 0.004,
+      "receiver/lm2tl": 0.118
+    },
+    "cache": {
+      "hit": 0,
+      "miss": 0,
+      "error": 0,
+      "skipped": 0,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 0,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 113
+  },
+  "wait0_1000": {
+    "status_p95": 0.08833140748471746,
+    "status_p50": 0.009448685621943915,
+    "status_requests": 267227.49565217394,
+    "status_results": {
+      "found": 267227,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024327346442252228,
+    "pod_cpu_avg": {
+      "status-api/46hqg": 0.496,
+      "dispatcher/xtc7k": 0.005,
+      "receiver/gg79s": 0.022,
+      "dispatcher/7qtwq": 0.006,
+      "status-api/pjsjb": 0.5,
+      "receiver/lm2tl": 0.012
+    },
+    "cache": {
+      "hit": 0,
+      "miss": 0,
+      "error": 0,
+      "skipped": 0,
+      "off": 267227,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 0,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 463
+  },
+  "drain0_1000": {
+    "status_p95": 0.09176021024649585,
+    "status_p50": 0.013769340974212035,
+    "status_requests": 33678.399999999994,
+    "status_results": {
+      "found": 33678,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024436325678496868,
+    "pod_cpu_avg": {
+      "status-api/46hqg": 0.496,
+      "dispatcher/xtc7k": 0.169,
+      "receiver/gg79s": 0.025,
+      "dispatcher/7qtwq": 0.201,
+      "status-api/pjsjb": 0.501,
+      "receiver/lm2tl": 0.014
+    },
+    "cache": {
+      "hit": 0,
+      "miss": 0,
+      "error": 0,
+      "skipped": 0,
+      "off": 33620,
+      "bypass": 58
+    },
+    "stale_checks": {
+      "match": 0,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 56
+  }
+}

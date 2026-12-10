@@ -12,8 +12,8 @@
           끝날 때까지 같은 ID 를 계속 조회 → 대조. 목표 처리량 = 10 + 10,810/600 ≈ 28.0건/초
   공통 옵션 --label: 결과 폴더 이름에 붙는 표시 (예: before, after-off, after-on). 비교할 때 이 이름으로 짝을 짓는다
   steps --redis-stop 60:60 : k6 시작 60초 뒤 cache VM 의 Redis 를 60초 멈췄다가 다시 켠다 (캐시 장애 시험, --rates 1000,1000,1000 과 함께)
-  outage 는 복구 직후부터 tests/load/reflect_probe.py 로 '사용자 관점 반영 지연'(같은 프로세스가 캐시 경로·우회 경로에서
-  지급 완료를 처음 본 시각의 차이, status-api Pod 시계)을 대기 결제 20건에 대해 잰다
+  outage 는 복구 직후부터 tests/load/reflect_probe.py 로 '사용자 관점 반영 지연'(같은 프로세스가 앱 코드로 DB 와 캐시를
+  번갈아 읽어, DB 와 '사용자에게 보일 값'이 지급 완료가 된 시각의 차이, status-api Pod 시계)을 대기 결제 20건에 대해 잰다
   캐시 모드는 사전 확인에서 lb 로 조회 1건을 보내 응답 헤더 X-LK-Cache 로 '관찰'한다 (배포 설정을 믿지 않고 보이는 것으로)
 
 무엇을 어느 시계로 재는가 (서로 다른 기기 시각을 빼서 시간을 만들지 않는다)
@@ -1106,11 +1106,17 @@ def report_outage(rec, obs, cfg, run_id, scope):
     rf = obs.get("reflect") or {}
     if rf.get("rows"):
         ds = [r["delay"] for r in rf["rows"] if r["delay"] is not None]
+        inproc = rf.get("method") == "in-process"
         body += ["", "## 사용자 관점 반영 지연 (status-api Pod 안 측정기, 같은 프로세스·같은 시계)", "",
-                 f"- 대기 결제 {rf['n']}건 중 두 경로 모두 완료를 본 건 {rf['done']}건. 조회 간격 {rf['interval']}초, "
-                 f"가장 긴 한 바퀴 {rf['longest_round_s']}초 (= 측정 해상도)",
-                 f"- 지연(캐시 경로 − 우회 경로): 중앙값 {fmt(pct(ds, 0.5), ' s', 2)}, p95 {fmt(pct(ds, 0.95), ' s', 2)}, "
-                 f"최대 {fmt(max(ds) if ds else None, ' s', 2)} — 표본 {len(ds)}건이라 분포가 아니라 사례로 읽을 것"]
+                 ("- 방법: 앱 코드로 DB 와 캐시를 직접 번갈아 읽음 (사용자에게 보일 값 = 캐시 적중이면 캐시 값, 아니면 DB 값). "
+                  "lb·앱 대기열 시간은 들어가지 않음" if inproc else
+                  "- 방법: 이 Pod 의 HTTP 로 캐시 경로·우회 경로 조회 (12/10 첫 판. 부하 중에는 앱 대기열 때문에 해상도가 크게 나빠짐)"),
+                 f"- 대기 결제 {rf['n']}건 중 두 값 모두 완료를 본 건 {rf['done']}건. 조회 간격 {rf['interval']}초, "
+                 f"가장 긴 한 바퀴 {rf['longest_round_s']}초 (= 측정 해상도)"
+                 + (" → **해상도가 1초보다 나빠 지연 값은 쓰지 않음**" if rf["longest_round_s"] > 1.0 else ""),
+                 f"- 지연({'보일 값 − DB' if inproc else '캐시 경로 − 우회 경로'}): 중앙값 {fmt(pct(ds, 0.5), ' s', 2)}, "
+                 f"p95 {fmt(pct(ds, 0.95), ' s', 2)}, 최대 {fmt(max(ds) if ds else None, ' s', 2)} — 표본 {len(ds)}건이라 분포가 아니라 사례로 읽을 것"
+                 + (f", 캐시 결과 {rf.get('cache_results')}" if rf.get("cache_results") else "")]
     elif rf.get("error"):
         body += ["", f"- 반영 지연 측정 실패: {rf['error']}"]
     body += ["", obs.get("grafana", ""), "",

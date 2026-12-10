@@ -1,0 +1,138 @@
+{
+  "st0_100": {
+    "status_p95": 0.02326842513576416,
+    "status_p50": 0.008599111474631549,
+    "status_requests": 5375.377777777778,
+    "status_results": {
+      "found": 5375,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024422256097560976,
+    "pod_cpu_avg": {
+      "dispatcher/xtc7k": 0.019,
+      "receiver/gg79s": 0.034,
+      "dispatcher/7qtwq": 0.024,
+      "receiver/lm2tl": 0.015,
+      "status-api/k7xsl": 0.134,
+      "status-api/wsx92": 0.176
+    },
+    "cache": {
+      "hit": 1674,
+      "miss": 3601,
+      "error": 0,
+      "skipped": 0,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 27,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 53
+  },
+  "st1_300": {
+    "status_p95": 0.016236222555330207,
+    "status_p50": 0.0019044022657605485,
+    "status_requests": 15716.266666666666,
+    "status_results": {
+      "found": 15716,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024269817073170732,
+    "pod_cpu_avg": {
+      "dispatcher/xtc7k": 0.015,
+      "receiver/gg79s": 0.032,
+      "dispatcher/7qtwq": 0.021,
+      "receiver/lm2tl": 0.012,
+      "status-api/k7xsl": 0.251,
+      "status-api/wsx92": 0.294
+    },
+    "cache": {
+      "hit": 11212,
+      "miss": 4504,
+      "error": 0,
+      "skipped": 0,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 204,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 53
+  },
+  "st2_600": {
+    "status_p95": 0.07950826785319824,
+    "status_p50": 0.005465361563010818,
+    "status_requests": 31284.722222222223,
+    "status_results": {
+      "found": 31285,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024401578947368423,
+    "pod_cpu_avg": {
+      "dispatcher/xtc7k": 0.015,
+      "receiver/gg79s": 0.027,
+      "dispatcher/7qtwq": 0.019,
+      "receiver/lm2tl": 0.011,
+      "status-api/k7xsl": 0.475,
+      "status-api/wsx92": 0.469
+    },
+    "cache": {
+      "hit": 12126,
+      "miss": 3985,
+      "error": 3,
+      "skipped": 14252,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 226,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 53
+  },
+  "st3_1000": {
+    "status_p95": 0.08204577973643916,
+    "status_p50": 0.005418952111333102,
+    "status_requests": 113294.55454545454,
+    "status_results": {
+      "found": 113295,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024299430796884364,
+    "pod_cpu_avg": {
+      "dispatcher/xtc7k": 0.017,
+      "receiver/gg79s": 0.027,
+      "dispatcher/7qtwq": 0.021,
+      "receiver/lm2tl": 0.012,
+      "status-api/k7xsl": 0.495,
+      "status-api/wsx92": 0.5
+    },
+    "cache": {
+      "hit": 55912,
+      "miss": 9756,
+      "error": 29,
+      "skipped": 47597,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 1076,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 173
+  }
+}

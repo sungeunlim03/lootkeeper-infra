@@ -1,0 +1,3 @@
+time="2026-12-10T07:51:02Z" level=warning msg="Insufficient VUs, reached 300 active VUs and cannot initialize more" executor=constant-arrival-rate scenario=drain0_1000
+drain0_1000: 요청 38957 / 버림 26109 / 실패율 0 / p95 958.868391 ms
+time="2026-12-10T07:52:06Z" level=error msg="test run was aborted because k6 received a 'interrupt' signal"

@@ -3,8 +3,12 @@
 item-server에 의존하지 않고 중계 DB(events)만 읽는다. 지급 서버가 멈춰도 "지급 대기"를 보여 줄 수 있다.
 
 조회 캐시 (Redis, 상태 조회 /status/<id> 에만. 12/10 추가, 설계 문서 3장·5장)
-- 캐시는 '편의'일 뿐 원본은 DB 다. Redis 가 없거나 느리거나 오류면 짧은 제한 시간(기본 50ms) 뒤 DB 로 읽고,
-  그 뒤 CACHE_COOLDOWN 초 동안은 Redis 를 건너뛴다 (매 요청이 제한 시간만큼 늦어지지 않게). 1순위 가용성.
+- 캐시는 '편의'일 뿐 원본은 DB 다. Redis 가 없거나 느리거나 오류면 짧은 제한 시간(기본 200ms) 뒤 DB 로 읽고,
+  오류가 연달아 CACHE_FAIL_THRESHOLD 번(기본 3) 나면 CACHE_COOLDOWN 초(기본 5) 동안 Redis 를 건너뛴다
+  (Redis 가 죽었을 때 매 요청이 제한 시간만큼 늦어지지 않게). 1순위 가용성.
+  12/10 조정: 처음 판(제한 50ms, 오류 1번이면 5초 건너뜀)은 부하로 Pod CPU 가 상한(0.5코어)에 붙자 Redis 가 멀쩡한데도
+  가끔 제한 시간을 넘겨(가능한 원인: CPU 대기·TLS 연결 맺기, 확인 안 함) 그때마다 그 Pod 가 5초씩 캐시를 건너뛰었다
+  (after-on 1000 RPS: 응답 헤더 error 32건, skipped 50,214건). 그래서 제한 시간을 늘리고 '연달아 3번'일 때만 건너뛴다.
 - 상태별 보관 시간: 지급 완료(delivered)는 다시 바뀌지 않아 길게(CACHE_TTL_FINAL, 기본 60초),
   대기·처리 중·dead 는 짧게(CACHE_TTL_OPEN, 기본 5초) — dead 는 사람이 재처리하면 바뀔 수 있어서 짧게 둔다.
   404(없는 결제)는 저장하지 않는다 (막 접수된 결제를 잠깐이라도 '없음'으로 보이지 않게).
@@ -108,6 +112,8 @@ class StatusCache:
         self.ttl_final = env("CACHE_TTL_FINAL", "60", int)
         self.ttl_open = env("CACHE_TTL_OPEN", "5", int)
         self.cooldown = env("CACHE_COOLDOWN", "5", float)
+        self.threshold = env("CACHE_FAIL_THRESHOLD", "3", int)
+        self.fails = 0
         self.sample = env("CACHE_VERIFY_SAMPLE", "0.02", float)
         self.skip_until = 0.0
         self.lock = threading.Lock()
@@ -121,7 +127,7 @@ class StatusCache:
             host = env("CACHE_HOST")
             if not host:
                 raise RuntimeError("CACHE_MODE=on 인데 CACHE_HOST 가 비어 있음")
-            timeout = env("CACHE_TIMEOUT", "0.05", float)
+            timeout = env("CACHE_TIMEOUT", "0.2", float)
             self.client = redis.Redis(
                 host=host, port=env("CACHE_PORT", "6379", int), username=env("CACHE_USER", "lk_status"),
                 password=read_secret_file(env("CACHE_PASSWORD_FILE")),
@@ -136,8 +142,17 @@ class StatusCache:
         return self.client is not None and time.monotonic() >= self.skip_until
 
     def _fail(self):
+        """오류 1번. 연달아 threshold 번이면 cooldown 초 동안 건너뛴다"""
         with self.lock:
-            self.skip_until = time.monotonic() + self.cooldown
+            self.fails += 1
+            if self.fails >= self.threshold:
+                self.skip_until = time.monotonic() + self.cooldown
+                self.fails = 0
+
+    def _ok(self):
+        if self.fails:
+            with self.lock:
+                self.fails = 0
 
     def get(self, event_id):
         """(값 또는 None, 결과 표시)"""
@@ -150,6 +165,7 @@ class StatusCache:
         except Exception:
             self._fail()
             return None, "error"
+        self._ok()
         return (json.loads(raw), "hit") if raw else (None, "miss")
 
     def put(self, event_id, body):

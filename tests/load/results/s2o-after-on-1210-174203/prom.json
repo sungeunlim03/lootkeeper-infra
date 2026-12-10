@@ -1,0 +1,104 @@
+{
+  "peak": {
+    "status_p95": null,
+    "status_p50": null,
+    "status_requests": 0.0,
+    "status_results": {
+      "found": 0,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.02458812213074108,
+    "pod_cpu_avg": {
+      "dispatcher/xtc7k": 0.005,
+      "receiver/gg79s": 0.165,
+      "dispatcher/7qtwq": 0.006,
+      "receiver/lm2tl": 0.021,
+      "status-api/k7xsl": 0.005,
+      "status-api/wsx92": 0.004
+    },
+    "cache": {
+      "hit": 0,
+      "miss": 0,
+      "error": 0,
+      "skipped": 0,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 0,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 113
+  },
+  "wait0_1000": {
+    "status_p95": 0.09028940760117311,
+    "status_p50": 0.010966191444561558,
+    "status_requests": 266817.2882704252,
+    "status_results": {
+      "found": 266817,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024417464381121995,
+    "pod_cpu_avg": {
+      "dispatcher/xtc7k": 0.005,
+      "receiver/gg79s": 0.024,
+      "dispatcher/7qtwq": 0.006,
+      "receiver/lm2tl": 0.023,
+      "status-api/k7xsl": 0.499,
+      "status-api/wsx92": 0.5
+    },
+    "cache": {
+      "hit": 0,
+      "miss": 57616,
+      "error": 87,
+      "skipped": 209115,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 0,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 463
+  },
+  "drain0_1000": {
+    "status_p95": 0.09035837312643898,
+    "status_p50": 0.008752291897233904,
+    "status_requests": 39686.0773033901,
+    "status_results": {
+      "found": 39686,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024585907335907334,
+    "pod_cpu_avg": {
+      "dispatcher/xtc7k": 0.14,
+      "receiver/gg79s": 0.023,
+      "dispatcher/7qtwq": 0.178,
+      "receiver/lm2tl": 0.012,
+      "status-api/k7xsl": 0.485,
+      "status-api/wsx92": 0.501
+    },
+    "cache": {
+      "hit": 9325,
+      "miss": 7588,
+      "error": 12,
+      "skipped": 22760,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 157,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 60
+  }
+}

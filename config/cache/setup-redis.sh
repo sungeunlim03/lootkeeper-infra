@@ -43,7 +43,8 @@ echo "역할 cache 확인, 관리 출발지 ${ADMIN} 일치, 워커 ${NW}대"
 vmn 'set -e
 echo "redis-server: $(redis-server --version | cut -d" " -f3)"
 if ldd "$(command -v redis-server)" | grep -q libssl; then echo "TLS 지원: 있음"; else echo "TLS 지원: 없음"; exit 7; fi
-if grep -q "^include /etc/redis/lootkeeper.conf" /etc/redis/redis.conf; then echo "우리 설정 포함: 있음"; else echo "우리 설정 포함: 없음"; fi
+r=0; sudo grep -q "^include /etc/redis/lootkeeper.conf" /etc/redis/redis.conf || r=$?
+case $r in 0) echo "우리 설정 포함: 있음" ;; 1) echo "우리 설정 포함: 없음" ;; *) echo "우리 설정 포함: 확인 실패 (grep 종료 코드 $r)"; exit 8 ;; esac
 echo "서비스: $(systemctl is-active redis-server)"
 echo "듣는 포트: $(ss -ltnH "( sport = :6379 )" | awk "{print \$4}" | tr "\n" " ")"
 echo "ufw: $(sudo ufw status | head -1)"'
@@ -69,7 +70,7 @@ acl_tests() {
   printf '%s\n%s\n' "$REDIS_STATUS_PW" "$REDIS_OPS_PW" | vm 'set -u
 read -r SPW; read -r OPW
 C="redis-cli -h 127.0.0.1 -p 6379 --no-auth-warning"
-T="--tls --cacert /etc/redis/tls/ca.crt"
+T="--tls --cacert /usr/local/share/lootkeeper/ca.crt"
 bad=0
 chk() { # $1 이름  $2 기대 문자열  $3.. 명령
   name=$1; want=$2; shift 2; got=$("$@" 2>&1 | head -1)
@@ -121,8 +122,10 @@ if [ "$MODE" = "plan" ]; then
   2. 서버 인증서 secrets/tls/cache.crt (이름: cache IP, 127.0.0.1) — 없을 때만 발급 (config/cache/issue-cert.sh)
   3. 설정 생성 (config/cache/redis_conf.py): bind ${CACHE:+<CACHE_IP>} 127.0.0.1, TLS 만(6379), default 끔, lk_status·lk_ops(해시만),
      maxmemory 256mb allkeys-lru, 디스크 저장 끔
-  4. VM 에 올림: /etc/redis/tls/(인증서·키·CA), /etc/redis/lootkeeper.conf, /etc/redis/users.acl (redis 소유, 키·ACL 600)
-     /etc/redis/redis.conf 끝에 include 한 줄 → redis-server 재시작 → TLS PING 확인
+  4. VM 에 올림: /etc/redis/tls/(폴더 750 redis, 키 600), /etc/redis/lootkeeper.conf, /etc/redis/users.acl (redis 소유, ACL 600),
+     점검용 공개 CA /usr/local/share/lootkeeper/ca.crt(644) → 키는 redis 만 읽는지 확인
+     /etc/redis/redis.conf 끝에 include 한 줄(이미 있으면 그대로, 1줄인지 확인), 네트워크가 올라온 뒤 시작하도록 systemd 설정
+     → redis-server 재시작 → TLS PING 확인
   5. ufw: 들어오는 연결 기본 차단, 22 ← ${ADMIN}, 6379 ← 워커 ${NW}대 (3분 자동 해제 예약 → 켜기 → SSH 확인 → 예약 취소)
   6. 시험: Pod → 6379 열림 / k6·lb·내 PC → 6379, k6 → 22 응답 없음 / 평문·인증 없음·틀린 비밀번호 거부 / lk_status 권한 제한
 바꾸는 곳: cache VM 한 대 (역할 파일 cache 확인됨). 다른 VM·클러스터는 바꾸지 않습니다 (Pod 시험은 연결만 해 봄).
@@ -158,19 +161,34 @@ if grep -qF "$REDIS_STATUS_PW" "$WORK/users.acl" || grep -qF "$REDIS_OPS_PW" "$W
 fi
 
 step "4. VM 에 올리고 재시작"
+# /etc/redis 는 패키지가 redis 사용자만 들어가게 막아 둔 폴더라, VM 안 점검(redis-cli, ubuntu 사용자)은 그 안의 CA 를 못 읽는다
+# (12/10 첫 적용: "Invalid CA Certificate File"). 서버용 파일은 /etc/redis/tls(750, redis)에 두고,
+# 점검용으로 공개 정보인 CA 인증서만 /usr/local/share/lootkeeper/ca.crt(644)에 따로 둔다. 키는 redis 만 읽는다
 vm "sudo install -d -o redis -g redis -m 750 /etc/redis/tls"
 vm "sudo install -o redis -g redis -m 644 /dev/stdin /etc/redis/tls/ca.crt" < "$TLS/ca.crt"
 vm "sudo install -o redis -g redis -m 644 /dev/stdin /etc/redis/tls/cache.crt" < "$TLS/cache.crt"
 vm "sudo install -o redis -g redis -m 600 /dev/stdin /etc/redis/tls/cache.key" < "$TLS/cache.key"
+vm "sudo install -d -m 755 /usr/local/share/lootkeeper && sudo install -m 644 /dev/stdin /usr/local/share/lootkeeper/ca.crt" < "$TLS/ca.crt"
+vmn 'set -e; k=$(sudo stat -c %a:%U /etc/redis/tls/cache.key); [ "$k" = 600:redis ] || { echo "키 권한: $k" >&2; exit 1; }
+test -r /usr/local/share/lootkeeper/ca.crt; ! test -r /etc/redis/tls/cache.key' \
+  || { echo "실패: 인증서 파일 권한이 기대와 다름 (키 600 redis 소유·ubuntu 는 못 읽음, 점검용 CA 는 읽을 수 있어야 함)"; exit 1; }
+echo "인증서 파일 권한 확인 (키 600 redis, ubuntu 는 키를 못 읽고 점검용 CA 만 읽음)"
 vm "sudo install -o redis -g redis -m 640 /dev/stdin /etc/redis/lootkeeper.conf" < "$WORK/lootkeeper.conf"
 vm "sudo install -o redis -g redis -m 600 /dev/stdin /etc/redis/users.acl" < "$WORK/users.acl"
 vmn 'set -e
-grep -q "^include /etc/redis/lootkeeper.conf" /etc/redis/redis.conf || echo "include /etc/redis/lootkeeper.conf" | sudo tee -a /etc/redis/redis.conf >/dev/null
+r=0; sudo grep -q "^include /etc/redis/lootkeeper.conf" /etc/redis/redis.conf || r=$?
+case $r in 0) ;; 1) echo "include /etc/redis/lootkeeper.conf" | sudo tee -a /etc/redis/redis.conf >/dev/null ;; *) echo "redis.conf 를 읽지 못함 (grep 종료 코드 $r)" >&2; exit 8 ;; esac
+n=$(sudo grep -c "^include /etc/redis/lootkeeper.conf" /etc/redis/redis.conf)
+[ "$n" = 1 ] || { echo "include 줄이 ${n}개 (1개여야 함)" >&2; exit 8; }
+# VM IP 에 bind 하므로 네트워크가 올라온 뒤에 시작하게 한다 (재부팅 때 주소가 아직 없어 시작에 실패하는 것을 막음)
+sudo install -d /etc/systemd/system/redis-server.service.d
+printf "[Unit]\nWants=network-online.target\nAfter=network-online.target\n" | sudo tee /etc/systemd/system/redis-server.service.d/lk-network.conf >/dev/null
+sudo systemctl daemon-reload
 sudo systemctl restart redis-server
 for i in $(seq 1 20); do systemctl is-active --quiet redis-server && ss -ltnH "( sport = :6379 )" | grep -q . && break; sleep 0.5; done
 systemctl is-active redis-server
 echo "듣는 주소: $(ss -ltnH "( sport = :6379 )" | awk "{print \$4}" | tr "\n" " ")"'
-printf '%s\n' "$REDIS_OPS_PW" | vm 'read -r P; r=$(REDISCLI_AUTH="$P" redis-cli -h 127.0.0.1 -p 6379 --no-auth-warning --tls --cacert /etc/redis/tls/ca.crt --user lk_ops PING); echo "TLS PING: $r"; [ "$r" = PONG ]'
+printf '%s\n' "$REDIS_OPS_PW" | vm 'read -r P; r=$(REDISCLI_AUTH="$P" redis-cli -h 127.0.0.1 -p 6379 --no-auth-warning --tls --cacert /usr/local/share/lootkeeper/ca.crt --user lk_ops PING); echo "TLS PING: $r"; [ "$r" = PONG ]'
 
 step "5. ufw"
 {

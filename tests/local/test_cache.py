@@ -10,13 +10,14 @@ APP_PYTHON=<앱 의존성이 있는 python> 으로 앱을 띄울 python 을 고�
 | C2 미스 → 적중 | 첫 조회 miss, 두 번째 hit, 본문 같음 |
 | C3 404 | 저장하지 않음 (키 없음) |
 | C4 보관 시간 | 지급 완료 60초, 대기 CACHE_TTL_OPEN |
-| C5 Redis 중단 | error → (쉬는 동안) skipped, 응답은 DB 값으로 200, 느려지지 않음 / 다시 켜면 돌아옴 |
+| C5 Redis 중단 | 연달아 3번 error → (쉬는 동안) skipped, 응답은 DB 값으로 200, 느려지지 않음 / 다시 켜면 돌아옴 |
+| C12 오류 1번은 쉬지 않음 (12/10) | 오류가 1번 나도 다음 정상 응답이 오면 세던 수를 0 으로 → 건너뛰지 않음 (부하 중 가끔 나는 제한 시간 초과로 캐시가 꺼지지 않게) |
 | C6 우회 | 127.0.0.1 + 헤더면 bypass. Pod 밖 주소에서 온 요청은 헤더가 있어도 우회 안 됨 |
 | C7 불일치 표본 | 캐시가 '대기'를 들고 있는 동안 DB 가 지급 완료로 바뀌면 mismatch 와 경과 시간(DB 시계)이 지표에 남음 |
 | C8 Redis 권한 | default 끔, 평문 접속 거부, 틀린 비밀번호 거부, lk_status 는 lk:st:* GET·SET 만 (FLUSHALL·CONFIG·다른 키 NOPERM) |
 | C9 인증서 불일치 | 다른 CA 로 검증하면 연결 실패 → error, 응답은 DB 값으로 200 |
 | C10 Redis 없이 시작 | CACHE_MODE=on 이어도 앱이 뜨고 DB 로 응답 |
-| C11 반영 지연 측정기 | tests/load/reflect_probe.py: 캐시가 '대기'를 들고 있을 때 지연이 0 보다 크고 TTL+한 바퀴 이하, 캐시를 끄면 한 바퀴 이하 |
+| C11 반영 지연 측정기 | tests/load/reflect_probe.py(앱 코드로 캐시·DB 직접 읽기): 캐시가 '대기'를 들고 있으면 지연이 0 보다 크고 TTL+한 바퀴 이하, 한 바퀴 0.5초 미만, 캐시를 끄면 지연 ≈ 0 |
 
 실행: python3 tests/local/test_cache.py
 """
@@ -244,17 +245,43 @@ class CacheTests(unittest.TestCase):
         base, _ = self.app()
         self.stop_redis()
         try:
-            r1 = get(base + "/status/pay_wait2")
-            r2 = get(base + "/status/pay_wait2")
-            self.assertEqual((r1[0], r1[1]), (200, "error"))
-            self.assertEqual((r2[0], r2[1]), (200, "skipped"))
-            self.assertLess(r1[3], 1.0)                      # 50ms 제한 시간 + DB. 1초를 넘지 않음
-            self.assertEqual(r1[2]["status"], "pending")
+            rs = [get(base + "/status/pay_wait2") for _ in range(4)]
+            # 연달아 3번(CACHE_FAIL_THRESHOLD)까지는 error 로 DB 에서 읽고, 그 뒤 쉬는 동안은 skipped
+            self.assertEqual([(r[0], r[1]) for r in rs], [(200, "error")] * 3 + [(200, "skipped")])
+            self.assertLess(max(r[3] for r in rs), 1.0)       # 제한 시간 + DB. 1초를 넘지 않음
+            self.assertEqual(rs[0][2]["status"], "pending")
         finally:
             self.start_redis()
         time.sleep(2.2)                                      # 쉬는 시간(CACHE_COOLDOWN=2) 지난 뒤 다시 씀
         r3 = get(base + "/status/pay_wait2")
         self.assertIn(r3[1], ("miss", "hit"))
+
+    def test_C12_single_error_no_cooldown(self):
+        sys.path.insert(0, str(ROOT / "app"))
+        os.environ.setdefault("LK_DB_DSN", self.dsn)
+        from lootkeeper import status_api as sa  # 연결부를 쓰지 않는 계산만 시험 (client 없이 카운터만)
+        c = sa.StatusCache.__new__(sa.StatusCache)
+        c.cooldown, c.threshold, c.fails, c.skip_until = 5.0, 3, 0, 0.0
+        import threading
+        c.lock = threading.Lock()
+        class Fake:
+            ok = True
+
+            def get(self, k):
+                if not Fake.ok:
+                    raise OSError("가짜 제한 시간 초과")
+                return None
+        c.client = Fake()
+
+        def call(ok):
+            Fake.ok = ok
+            return c.get("x")[1]
+        seq = [call(False), call(True), call(False), call(False)]
+        self.assertEqual(seq, ["error", "miss", "error", "error"])
+        self.assertTrue(c.usable())                      # 오류 1번 → 정상(세던 수 0) → 오류 2번: 연달아 3번이 아님
+        self.assertEqual(call(False), "error")
+        self.assertFalse(c.usable())                     # 연달아 3번 → 쉼
+        self.assertEqual(call(True), "skipped")
 
     def test_C6_bypass(self):
         base, port = self.app(host="0.0.0.0")
@@ -314,34 +341,45 @@ class CacheTests(unittest.TestCase):
         finally:
             self.start_redis()
 
-    def probe(self, base, ids, flip_after=1.0):
+    def probe(self, ids, mode="on", warm_base=None, **extra):
+        """측정기를 앱과 같은 환경 변수로 띄운다 (Pod 안 kubectl exec 와 같은 조건). 뒤집기 직전에 앱으로 조회해 캐시를 채운다"""
+        env = {**os.environ, "LK_DB_DSN": self.dsn, "CACHE_MODE": mode, "CACHE_HOST": "127.0.0.1",
+               "CACHE_PORT": str(self.rport), "CACHE_PASSWORD_FILE": str(self.tmp / "redis.pw"),
+               "CACHE_CA_FILE": str(self.tmp / "ca.crt"), "CACHE_TTL_OPEN": "3", "CACHE_VERIFY_SAMPLE": "0",
+               "PYTHONPATH": str(ROOT / "app")}
+        env.update(extra)
         code = "IDS = " + json.dumps(ids) + "\n" + (ROOT / "tests/load/reflect_probe.py").read_text()
-        p = subprocess.Popen([sys.executable, "-", "0.2", "30", base + "/status/"], stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        p = subprocess.Popen([APP_PY, "-W", "ignore", "-", "0.1", "30"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=env)
         p.stdin.write(code)
         p.stdin.close()
-        time.sleep(flip_after)
+        time.sleep(1.0)
+        if warm_base:
+            for i in ids:
+                get(warm_base + "/status/" + i)            # 사용자 조회가 '대기'를 캐시에 넣은 상태
         self.psql("lootkeeper", "UPDATE events SET status='delivered', delivered_at=now() WHERE event_id IN ("
                   + ",".join("'" + i + "'" for i in ids) + ")")
         out = p.stdout.read()
         p.wait(40)
+        self.assertEqual(p.returncode, 0, p.stderr.read()[-500:])
         return json.loads(out.strip().splitlines()[-1])
 
     def test_C11_reflect_probe(self):
         base, _ = self.app(CACHE_TTL_OPEN="3")
         self.psql("lootkeeper", "INSERT INTO events(event_id, game_id, user_id, item_id, qty, payload_hash) VALUES "
                                 "('pr1','g','u','i',1,'h'),('pr2','g','u','i',1,'h'),('pr3','g','u','i',1,'h')")
-        r = self.probe(base, ["pr1", "pr2", "pr3"])
+        r = self.probe(["pr1", "pr2", "pr3"], warm_base=base)
         self.assertEqual(r["done"], 3)
         d = [x["delay"] for x in r["rows"]]
-        self.assertTrue(all(x is not None and x > 0.2 and x <= 3 + 2 * r["longest_round_s"] + 0.3 for x in d), d)
-        base_off, _ = self.app(mode="off")
+        self.assertTrue(all(x is not None and 0.1 < x <= 3 + r["longest_round_s"] + 0.3 for x in d), d)
+        self.assertLess(r["longest_round_s"], 0.5)                    # HTTP 대기열을 거치지 않아 한 바퀴가 짧음
+        self.assertGreater(r["cache_results"].get("hit", 0), 0)
         self.psql("lootkeeper", "INSERT INTO events(event_id, game_id, user_id, item_id, qty, payload_hash) VALUES "
                                 "('po1','g','u','i',1,'h'),('po2','g','u','i',1,'h')")
-        r = self.probe(base_off, ["po1", "po2"])
+        r = self.probe(["po1", "po2"], mode="off")
         d = [x["delay"] for x in r["rows"]]
-        self.assertTrue(all(x is not None and abs(x) <= r["longest_round_s"] + 0.25 for x in d), d)
-
+        self.assertTrue(all(x is not None and abs(x) <= r["longest_round_s"] + 0.05 for x in d), d)
+        self.assertEqual(set(r["cache_results"]), {"off"})
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

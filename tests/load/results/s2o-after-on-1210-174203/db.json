@@ -1,0 +1,26 @@
+{
+  "drain0_1000": {
+    "received": 608,
+    "delivered": 608,
+    "p50": 0.511,
+    "p95": 24.939,
+    "p99": 27.329,
+    "max": 27.933
+  },
+  "peak": {
+    "received": 5331,
+    "delivered": 5331,
+    "p50": 542.956,
+    "p95": 609.774,
+    "p99": 611.677,
+    "max": 638.05
+  },
+  "wait0_1000": {
+    "received": 0,
+    "delivered": 0,
+    "p50": null,
+    "p95": null,
+    "p99": null,
+    "max": null
+  }
+}
