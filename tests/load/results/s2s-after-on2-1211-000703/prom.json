@@ -1,0 +1,138 @@
+{
+  "st0_100": {
+    "status_p95": 0.023685269419174246,
+    "status_p50": 0.011758222533240027,
+    "status_requests": 5353.0,
+    "status_results": {
+      "found": 5353,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024242957746478874,
+    "pod_cpu_avg": {
+      "status-api/772v6": 0.15,
+      "receiver/gv8wl": 0.03,
+      "dispatcher/dkz28": 0.019,
+      "dispatcher/9285q": 0.016,
+      "receiver/8s2mg": 0.017,
+      "status-api/sj765": 0.165
+    },
+    "cache": {
+      "hit": 1745,
+      "miss": 3608,
+      "error": 0,
+      "skipped": 0,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 31,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 53
+  },
+  "st1_300": {
+    "status_p95": 0.018411059098888224,
+    "status_p50": 0.0031563025210084032,
+    "status_requests": 15957.240000000002,
+    "status_results": {
+      "found": 15957,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024125647668393785,
+    "pod_cpu_avg": {
+      "status-api/772v6": 0.326,
+      "receiver/gv8wl": 0.026,
+      "dispatcher/dkz28": 0.016,
+      "dispatcher/9285q": 0.014,
+      "receiver/8s2mg": 0.014,
+      "status-api/sj765": 0.29
+    },
+    "cache": {
+      "hit": 11718,
+      "miss": 4239,
+      "error": 0,
+      "skipped": 0,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 230,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 53
+  },
+  "st2_600": {
+    "status_p95": 0.058581871345029166,
+    "status_p50": 0.0019653021959795663,
+    "status_requests": 30899.0,
+    "status_results": {
+      "found": 30899,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.02407857142857143,
+    "pod_cpu_avg": {
+      "status-api/772v6": 0.449,
+      "receiver/gv8wl": 0.022,
+      "dispatcher/dkz28": 0.015,
+      "dispatcher/9285q": 0.013,
+      "receiver/8s2mg": 0.013,
+      "status-api/sj765": 0.493
+    },
+    "cache": {
+      "hit": 26660,
+      "miss": 4239,
+      "error": 0,
+      "skipped": 0,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 543,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 53
+  },
+  "st3_1000": {
+    "status_p95": 0.07244338885996876,
+    "status_p50": 0.003080858029822389,
+    "status_requests": 131853.47647058824,
+    "status_results": {
+      "found": 131853,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024209665697674423,
+    "pod_cpu_avg": {
+      "status-api/772v6": 0.499,
+      "receiver/gv8wl": 0.022,
+      "dispatcher/dkz28": 0.016,
+      "dispatcher/9285q": 0.013,
+      "receiver/8s2mg": 0.013,
+      "status-api/sj765": 0.501
+    },
+    "cache": {
+      "hit": 119643,
+      "miss": 12211,
+      "error": 0,
+      "skipped": 0,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 2328,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 173
+  }
+}

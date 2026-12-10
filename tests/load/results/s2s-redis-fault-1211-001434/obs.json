@@ -1,0 +1,496 @@
+{
+  "mode": "steps",
+  "label": "redis-fault",
+  "steps": [
+    {
+      "name": "st0_1000",
+      "rate": 1000.0,
+      "offset": 0.0,
+      "dur": 60.0
+    },
+    {
+      "name": "st1_1000",
+      "rate": 1000.0,
+      "offset": 60.0,
+      "dur": 60.0
+    },
+    {
+      "name": "st2_1000",
+      "rate": 1000.0,
+      "offset": 120.0,
+      "dur": 60.0
+    }
+  ],
+  "pre": {
+    "dead": 0,
+    "k6": "k6 v2.4.0 (commit/dd9395906d, go1.26.11, linux/amd64)",
+    "primary": "db-1",
+    "max_attempts": 40,
+    "cache_observed": "miss",
+    "redis": "active"
+  },
+  "ids": {
+    "count": 4000,
+    "file": "ids-s2.txt"
+  },
+  "redis_stop": [
+    60,
+    60
+  ],
+  "k6": {
+    "rc": 0,
+    "summary": {
+      "steps": [
+        {
+          "name": "st0_1000",
+          "reqs": 42335,
+          "dropped": 17666,
+          "failed_rate": 0,
+          "p50": 508.38589,
+          "p95": 796.1080105999998,
+          "p99": 900.2548291799991,
+          "max": 1253.514624,
+          "cache_hit_rate": 0.9001299161450337,
+          "cache": {
+            "hit": 38107,
+            "miss": 4000,
+            "off": 0,
+            "error": 23,
+            "skipped": 205,
+            "bypass": 0
+          }
+        },
+        {
+          "name": "st1_1000",
+          "reqs": 34616,
+          "dropped": 25385,
+          "failed_rate": 0,
+          "p50": 590.9225329999999,
+          "p95": 1076.0901125,
+          "p99": 1185.3924199999997,
+          "max": 1466.571053,
+          "cache_hit_rate": 0.0009822047608042525,
+          "cache": {
+            "hit": 34,
+            "miss": 112,
+            "off": 0,
+            "error": 178,
+            "skipped": 34292,
+            "bypass": 0
+          }
+        },
+        {
+          "name": "st2_1000",
+          "reqs": 43778,
+          "dropped": 16223,
+          "failed_rate": 0.002124354698707113,
+          "p50": 524.54484,
+          "p95": 1007.0084696000004,
+          "p99": 1254.5440291200014,
+          "max": 1569.155298,
+          "cache_hit_rate": 0.9089847773835412,
+          "cache": {
+            "hit": 39709,
+            "miss": 3888,
+            "off": 0,
+            "error": 0,
+            "skipped": 88,
+            "bypass": 0
+          }
+        }
+      ],
+      "setup": {
+        "ids": 4000,
+        "t0": 1796915705.422
+      }
+    },
+    "launch_to_t0_s": 0.423
+  },
+  "bg": {
+    "sent": 1800,
+    "acked": 1800,
+    "rate": 10.0,
+    "p95_ms_provider": 26.5,
+    "prefix": "s2w985687"
+  },
+  "post": {
+    "waiting": 0,
+    "dead": 0,
+    "drained": true
+  },
+  "clocks": {
+    "lb": {
+      "minus_k6_s": 0.163,
+      "error_s": 0.737
+    },
+    "db": {
+      "minus_k6_s": 0.151,
+      "error_s": 0.698
+    },
+    "prom": {
+      "minus_k6_s": 0.092,
+      "error_s": 0.647
+    }
+  },
+  "cpu": {
+    "k6": {
+      "st0_1000": {
+        "rows": 53,
+        "expected_rows": 53,
+        "busy_avg": 16.7,
+        "busy_max": 38.4,
+        "steal_avg": 0.0,
+        "iowait_avg": 0.0,
+        "pg_samples": 0,
+        "pg_errors": 0
+      },
+      "st1_1000": {
+        "rows": 53,
+        "expected_rows": 53,
+        "busy_avg": 17.5,
+        "busy_max": 42.6,
+        "steal_avg": 0.0,
+        "iowait_avg": 0.0,
+        "pg_samples": 0,
+        "pg_errors": 0
+      },
+      "st2_1000": {
+        "rows": 53,
+        "expected_rows": 53,
+        "busy_avg": 25.2,
+        "busy_max": 48.0,
+        "steal_avg": 0.0,
+        "iowait_avg": 0.0,
+        "pg_samples": 0,
+        "pg_errors": 0
+      }
+    },
+    "lb": {
+      "st0_1000": {
+        "rows": 53,
+        "expected_rows": 53,
+        "busy_avg": 10.0,
+        "busy_max": 14.4,
+        "steal_avg": 0.0,
+        "iowait_avg": 0.2,
+        "pg_samples": 0,
+        "pg_errors": 0
+      },
+      "st1_1000": {
+        "rows": 53,
+        "expected_rows": 53,
+        "busy_avg": 9.1,
+        "busy_max": 14.6,
+        "steal_avg": 0.0,
+        "iowait_avg": 0.0,
+        "pg_samples": 0,
+        "pg_errors": 0
+      },
+      "st2_1000": {
+        "rows": 53,
+        "expected_rows": 53,
+        "busy_avg": 13.0,
+        "busy_max": 16.2,
+        "steal_avg": 0.0,
+        "iowait_avg": 0.1,
+        "pg_samples": 0,
+        "pg_errors": 0
+      }
+    },
+    "db": {
+      "st0_1000": {
+        "rows": 52,
+        "expected_rows": 53,
+        "busy_avg": 4.2,
+        "busy_max": 12.4,
+        "steal_avg": 0.0,
+        "iowait_avg": 2.8,
+        "pg_samples": 11,
+        "pg_errors": 0,
+        "db_tps": 152.1,
+        "db_rows_fetched_per_s": 137.3,
+        "db_backends_max": 35
+      },
+      "st1_1000": {
+        "rows": 52,
+        "expected_rows": 53,
+        "busy_avg": 12.2,
+        "busy_max": 17.9,
+        "steal_avg": 0.0,
+        "iowait_avg": 2.2,
+        "pg_samples": 11,
+        "pg_errors": 0,
+        "db_tps": 1216.6,
+        "db_rows_fetched_per_s": 668.1,
+        "db_backends_max": 35
+      },
+      "st2_1000": {
+        "rows": 53,
+        "expected_rows": 53,
+        "busy_avg": 5.6,
+        "busy_max": 15.5,
+        "steal_avg": 0.0,
+        "iowait_avg": 2.4,
+        "pg_samples": 11,
+        "pg_errors": 0,
+        "db_tps": 133.9,
+        "db_rows_fetched_per_s": 125.2,
+        "db_backends_max": 35
+      }
+    }
+  },
+  "lb": {
+    "st0_1000": {
+      "status": {
+        "count": 38721,
+        "codes": {
+          "200": 38721
+        },
+        "rt_p50": 0.493,
+        "rt_p95": 0.791,
+        "rt_p99": 0.887,
+        "rt_max": 1.061,
+        "urt_p95": 0.791,
+        "retried": 0,
+        "nodes": {
+          "n1": 12909,
+          "n2": 12905,
+          "n3": 12907
+        }
+      },
+      "webhook": {
+        "count": 530,
+        "codes": {
+          "200": 530
+        },
+        "rt_p50": 0.016,
+        "rt_p95": 0.021,
+        "rt_p99": 0.026,
+        "rt_max": 0.109,
+        "urt_p95": 0.021,
+        "retried": 0,
+        "nodes": {
+          "n4": 177,
+          "n5": 177,
+          "n6": 176
+        }
+      }
+    },
+    "st1_1000": {
+      "status": {
+        "count": 30808,
+        "codes": {
+          "200": 30808
+        },
+        "rt_p50": 0.582,
+        "rt_p95": 1.069,
+        "rt_p99": 1.183,
+        "rt_max": 1.466,
+        "urt_p95": 1.069,
+        "retried": 0,
+        "nodes": {
+          "n1": 10265,
+          "n3": 10266,
+          "n2": 10277
+        }
+      },
+      "webhook": {
+        "count": 530,
+        "codes": {
+          "200": 530
+        },
+        "rt_p50": 0.015,
+        "rt_p95": 0.018,
+        "rt_p99": 0.024,
+        "rt_max": 0.123,
+        "urt_p95": 0.018,
+        "retried": 0,
+        "nodes": {
+          "n4": 177,
+          "n5": 177,
+          "n6": 176
+        }
+      }
+    },
+    "st2_1000": {
+      "status": {
+        "count": 40146,
+        "codes": {
+          "200": 40146
+        },
+        "rt_p50": 0.523,
+        "rt_p95": 0.779,
+        "rt_p99": 1.096,
+        "rt_max": 1.325,
+        "urt_p95": 0.78,
+        "retried": 0,
+        "nodes": {
+          "n2": 13383,
+          "n3": 13379,
+          "n1": 13384
+        }
+      },
+      "webhook": {
+        "count": 530,
+        "codes": {
+          "200": 530
+        },
+        "rt_p50": 0.017,
+        "rt_p95": 0.021,
+        "rt_p99": 0.023,
+        "rt_max": 0.027,
+        "urt_p95": 0.021,
+        "retried": 0,
+        "nodes": {
+          "n4": 177,
+          "n5": 177,
+          "n6": 176
+        }
+      }
+    }
+  },
+  "prom": {
+    "st0_1000": {
+      "status_p95": 0.057521367521367495,
+      "status_p50": 0.002978179972936401,
+      "status_requests": 40063.28888888889,
+      "status_results": {
+        "found": 40063,
+        "not_found": 0,
+        "unavailable": 0
+      },
+      "webhook_p95": 0.024301552106430157,
+      "pod_cpu_avg": {
+        "status-api/772v6": 0.498,
+        "receiver/gv8wl": 0.013,
+        "dispatcher/dkz28": 0.017,
+        "dispatcher/9285q": 0.014,
+        "receiver/8s2mg": 0.022,
+        "status-api/sj765": 0.5
+      },
+      "cache": {
+        "hit": 40062,
+        "miss": 1,
+        "error": 0,
+        "skipped": 0,
+        "off": 0,
+        "bypass": 0
+      },
+      "stale_checks": {
+        "match": 814,
+        "mismatch": 0,
+        "error": 0
+      },
+      "stale_age_p95": null,
+      "range_s": 53
+    },
+    "st1_1000": {
+      "status_p95": 0.08973303762115985,
+      "status_p50": 0.010209122594332478,
+      "status_requests": 30784.75555555556,
+      "status_results": {
+        "found": 30785,
+        "not_found": 0,
+        "unavailable": 0
+      },
+      "webhook_p95": 0.024212598425196852,
+      "pod_cpu_avg": {
+        "status-api/772v6": 0.5,
+        "receiver/gv8wl": 0.013,
+        "dispatcher/dkz28": 0.016,
+        "dispatcher/9285q": 0.014,
+        "receiver/8s2mg": 0.021,
+        "status-api/sj765": 0.499
+      },
+      "cache": {
+        "hit": 0,
+        "miss": 0,
+        "error": 147,
+        "skipped": 30638,
+        "off": 0,
+        "bypass": 0
+      },
+      "stale_checks": {
+        "match": 0,
+        "mismatch": 0,
+        "error": 0
+      },
+      "stale_age_p95": null,
+      "range_s": 53
+    },
+    "st2_1000": {
+      "status_p95": 0.05752091535433075,
+      "status_p50": 0.0028283013544018057,
+      "status_requests": 41183.35555555556,
+      "status_results": {
+        "found": 41183,
+        "not_found": 0,
+        "unavailable": 0
+      },
+      "webhook_p95": 0.024210526315789474,
+      "pod_cpu_avg": {
+        "status-api/772v6": 0.499,
+        "receiver/gv8wl": 0.013,
+        "dispatcher/dkz28": 0.016,
+        "dispatcher/9285q": 0.014,
+        "receiver/8s2mg": 0.022,
+        "status-api/sj765": 0.495
+      },
+      "cache": {
+        "hit": 41003,
+        "miss": 180,
+        "error": 0,
+        "skipped": 0,
+        "off": 0,
+        "bypass": 0
+      },
+      "stale_checks": {
+        "match": 859,
+        "mismatch": 0,
+        "error": 0
+      },
+      "stale_age_p95": null,
+      "range_s": 53
+    }
+  },
+  "db": {
+    "st0_1000": {
+      "received": 530,
+      "delivered": 530,
+      "p50": 0.24,
+      "p95": 0.505,
+      "p99": 0.534,
+      "max": 0.539
+    },
+    "st1_1000": {
+      "received": 530,
+      "delivered": 530,
+      "p50": 0.231,
+      "p95": 0.503,
+      "p99": 0.525,
+      "max": 0.702
+    },
+    "st2_1000": {
+      "received": 530,
+      "delivered": 530,
+      "p50": 0.233,
+      "p95": 0.506,
+      "p99": 0.519,
+      "max": 0.53
+    }
+  },
+  "reconcile": [
+    {
+      "name": "c1",
+      "expect": 1800,
+      "rc": 0
+    }
+  ],
+  "restarts": {
+    "receiver": 0,
+    "dispatcher": 0,
+    "status-api": 0,
+    "item-server": 0
+  },
+  "grafana": "Grafana 시간 범위(Prometheus 시계, KST): 2026-12-11 00:14:35 ~ 2026-12-11 00:18:35"
+}

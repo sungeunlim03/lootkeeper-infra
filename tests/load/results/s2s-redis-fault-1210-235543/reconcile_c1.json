@@ -1,0 +1,32 @@
+{
+  "ledger_events": 1800,
+  "acked_by_receiver": 1800,
+  "not_acked": 0,
+  "stored_events": 1800,
+  "acked_but_missing_in_events": [],
+  "event_field_mismatch": [],
+  "delivered": 1800,
+  "not_delivered": [],
+  "granted": 1800,
+  "acked_but_not_granted": [],
+  "grant_field_mismatch": [],
+  "status_counts": {
+    "delivered": 1800
+  },
+  "max_attempts": 1,
+  "events_with_retries": 0,
+  "inventory_mismatch": [],
+  "ok": true,
+  "expectation": {
+    "target": 1800,
+    "counts": {
+      "ledger_events": 1800,
+      "acked_by_receiver": 1800,
+      "stored_events": 1800,
+      "delivered": 1800,
+      "granted": 1800
+    },
+    "mismatch": {},
+    "ok": true
+  }
+}

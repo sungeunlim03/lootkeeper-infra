@@ -179,6 +179,14 @@ class FakeOps:
     def redis_active(self):
         return self.sc.get("redis", "active")
 
+    def lb_conn_alerts(self):
+        self.log("lb_alerts")
+        n = len(self.calls_of("lb_alerts"))
+        base = self.sc.get("lb_alerts_base", 5)
+        if n == 1:
+            return base
+        return self.sc.get("lb_alerts_after", base + self.sc.get("lb_alerts", 0))
+
     def redis_ctl(self, action):
         self.log("redis", action)
         if self.sc.get("redis_fail") == action:
@@ -304,7 +312,7 @@ class FakeOps:
             dropped = int(reqs * self.sc.get("dropped_frac", 0.0))
             res.append({"name": s["name"], "reqs": reqs - dropped, "dropped": dropped,
                         "failed_rate": self.sc.get("failed_rate", 0.0), "p50": 8.0, "p95": 20.0, "p99": 45.0, "max": 300.0,
-                        "cache_hit_rate": None})
+                        "cache_hit_rate": None, "bad": dict(self.sc.get("bad", {})) if s["name"].startswith("st3") else {}})
         return t0 - 1.0, {"steps": res, "setup": {"t0": t0, "ids": 4000}}
 
     # 샘플러
@@ -492,7 +500,8 @@ class StepsTests(Base):
         rep = (self.tmp / "r" / "report.md").read_text(encoding="utf-8")
         self.assertIn("목표 RPS 미달", rep)
         self.assertIn("발생기 포화 가능", rep)
-        self.assertIn("오류 5.0%", rep)
+        self.assertIn("실패 ", rep)
+        self.assertIn("(5.00%)", rep)
 
     def test_L13_crosscheck(self):
         ops, obs, valid = self.run_steps({"lb_frac": 0.7})
@@ -577,6 +586,35 @@ class OutageTests(Base):
         self.assertIn("| dead 증가 없음 (10분 장애를 재시도로 견딤) | 아니오 | 7건 |", rep)
 
 
+class LbAlertTests(Base):
+    def test_L21_alerts(self):
+        """lb 연결 한도 경고가 늘면 보고서 맨 앞쪽에 주의, 단계 표시에 실패 건수·코드"""
+        bad = {"0": 56, "500": 37}
+        ops, obs, valid = self.run_steps({"lb_alerts": 90, "failed_rate": 0.002, "bad": bad})
+        self.assertTrue(valid)                      # 시험 자체는 유효 (결과로 드러내는 것)
+        self.assertEqual(obs["lb_alerts"], 90)
+        rep = (self.tmp / "r" / "report.md").read_text(encoding="utf-8")
+        self.assertIn("lb 연결 한도 경고(Nginx error.log", rep)
+        self.assertIn("90줄", rep)
+        self.assertIn("주의: 시험 중 lb 가 연결 한도에 닿음", rep)
+        self.assertIn("연결 오류 56", rep)
+        self.assertIn("500 37", rep)
+        self.assertEqual(len(ops.calls_of("lb_alerts")), 2)
+
+    def test_L21b_no_alerts(self):
+        ops, obs, valid = self.run_steps()
+        rep = (self.tmp / "r" / "report.md").read_text(encoding="utf-8")
+        self.assertIn("시험 전후 줄 수 차이, 자르지 않은 전체 시간): 0줄", rep)
+        self.assertNotIn("주의: 시험 중 lb", rep)
+        self.assertNotIn("실패 ", rep.split("## 단계별 결과")[1].split("## 조회 폭주")[0].replace("실패율", ""))
+
+    def test_L21c_rotated(self):
+        ops, obs, valid = self.run_steps({"lb_alerts_base": 50, "lb_alerts_after": 3})
+        self.assertIsNone(obs["lb_alerts"])
+        rep = (self.tmp / "r" / "report.md").read_text(encoding="utf-8")
+        self.assertIn("판정 불가(로그 교체)", rep)
+
+
 class CacheRunTests(Base):
     def test_L19_redis_stop(self):
         ops, obs, valid = self.run_steps(rates=[1000.0, 1000.0, 1000.0], step_sec=60, hold_sec=0, redis_stop=(60, 60))
@@ -585,6 +623,12 @@ class CacheRunTests(Base):
         rep = (self.tmp / "r" / "report.md").read_text(encoding="utf-8")
         self.assertIn("Redis 정지 확인", rep)
         self.assertIn("Redis 정지 시험 60초부터 60초", rep)
+
+    def test_L19c_timeline_order(self):
+        """k6 시작 표시가 Redis 정지보다 먼저 (12/10 실행에서는 재시작 뒤에 찍혔다)"""
+        self.run_steps(rates=[1000.0, 1000.0, 1000.0], step_sec=60, hold_sec=0, redis_stop=(60, 60))
+        tl = (self.tmp / "r" / "timeline.tsv").read_text(encoding="utf-8")
+        self.assertLess(tl.index("k6 시작"), tl.index("Redis 정지 확인"))
 
     def test_L19b_redis_restart_on_error(self):
         ops = FakeOps(self.clock, {"redis_fail": "start"})
@@ -681,7 +725,9 @@ class UnitTests(unittest.TestCase):
                 "const sc = m.options.scenarios;\n"
                 "const names = Object.keys(sc).map(k => [k, sc[k].startTime, sc[k].duration, sc[k].rate]);\n"
                 "const data = {metrics: {'http_reqs{step:st0_100}': {values: {count: 5990}}, "
-                "'http_req_duration{step:st0_100}': {values: {'p(95)': 12.5, med: 4, 'p(99)': 30, max: 99}}}, setup_data: {t0: 1}};\n"
+                "'http_req_duration{step:st0_100}': {values: {'p(95)': 12.5, med: 4, 'p(99)': 30, max: 99}}, "
+                "'lk_bad_status{step:st0_100,code:500}': {values: {count: 37}}, 'lk_bad_status{step:st0_100,code:0}': {values: {count: 0}}, "
+                "'lk_bad_status{step:st1_300,code:502}': {values: {count: 4}}}, setup_data: {t0: 1}};\n"
                 "const s = m.handleSummary(data);\n"
                 "console.log(JSON.stringify({names, got: globalThis.__GOT, metrics: globalThis.__M, "
                 "th: Object.keys(m.options.thresholds).length, summary: JSON.parse(s['out.json']).steps}));\n")
@@ -697,6 +743,8 @@ class UnitTests(unittest.TestCase):
             self.assertIn(["lk_cache_hit", True, None], [[x[0], x[1], x[2] if len(x) > 2 else None] for x in d["metrics"]])
             self.assertEqual(d["summary"][0]["reqs"], 5990)
             self.assertEqual(d["summary"][0]["p95"], 12.5)
+            self.assertEqual(d["summary"][0]["bad"], {"500": 37, "0": 0})               # 다른 단계 코드가 섞이지 않음
+            self.assertEqual(d["summary"][1]["bad"], {"502": 4})
             self.assertEqual(d["summary"][1]["reqs"], None)                            # 없는 값은 None (0 으로 꾸미지 않음)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -835,7 +883,8 @@ class UnitTests(unittest.TestCase):
             ops = s2.S2Ops.__new__(s2.S2Ops)
             ops.lb, ops.k6 = "10.9.9.57", "10.9.9.59"
             ops.host = lambda role: "ubuntu@10.9.9.59"
-            outs = {"launch": "1800000000.5\n", "out": "GET https://10.9.9.57/status/x 에러\n"}
+            outs = {"launch": "1800000000.5\n", "out": "GET https://10.9.9.57/status/x 에러\n"
+                                                        "read tcp 10.9.9.59:40168->10.9.9.57:443: reset, 노드 10.9.9.35\n"}
             ops._ssh = lambda h, cmd, stdin=None, timeout=120: outs["launch"] if cmd.endswith(".launch") else outs["out"]
             summ = json.dumps({"steps": [], "setup": {"t0": 1.0}, "raw": {"note": "https://10.9.9.57/status/y"}})
             orig = s2.subprocess.run
@@ -846,7 +895,9 @@ class UnitTests(unittest.TestCase):
                 s2.subprocess.run = orig
             self.assertEqual(launch, 1800000000.5)
             for f in tmp.iterdir():
-                self.assertNotIn("10.9.9.57", f.read_text(), f.name)
+                txt = f.read_text()
+                for ip in ("10.9.9.57", "10.9.9.59", "10.9.9.35"):
+                    self.assertNotIn(ip, txt, f.name)                    # lb 뿐 아니라 k6 VM·그 밖의 IP 도 가림
             self.assertNotIn("raw", got)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

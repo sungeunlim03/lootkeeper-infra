@@ -1,0 +1,20 @@
+time="2026-12-10T14:56:15Z" level=warning msg="Insufficient VUs, reached 300 active VUs and cannot initialize more" executor=constant-arrival-rate scenario=st0_1000
+time="2026-12-10T14:57:15Z" level=warning msg="Insufficient VUs, reached 300 active VUs and cannot initialize more" executor=constant-arrival-rate scenario=st1_1000
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000437\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000452\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000454\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000453\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000464\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000463\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000465\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000467\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000461\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000468\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000470\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000471\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000474\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Request Failed" error="Get \"https://<LB_IP>/status/pay_ddf1208231306_000490\": EOF"
+time="2026-12-10T14:58:14Z" level=warning msg="Insufficient VUs, reached 300 active VUs and cannot initialize more" executor=constant-arrival-rate scenario=st2_1000
+st0_1000: 요청 43490 / 버림 16511 / 실패율 0 / p95 783.43988715 ms
+st1_1000: 요청 34481 / 버림 25520 / 실패율 0 / p95 983.799696 ms
+st2_1000: 요청 41903 / 버림 18098 / 실패율 0.0003341049566856788 / p95 1041.1994998000005 ms

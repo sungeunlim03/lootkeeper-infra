@@ -119,6 +119,10 @@ export function handleSummary(data) {
     cache_hit_rate: val(data, `lk_cache_hit{step:${name}}`, 'rate'),
     cache: Object.fromEntries(['hit', 'miss', 'off', 'error', 'skipped', 'bypass']
       .map((r) => [r, val(data, `lk_cache_header{step:${name},result:${r}}`, 'count') || 0])),
+    // 200 이 아닌 응답의 코드별 건수 (0 = 응답 없이 끊김·시간 초과). 미리 정의한 코드만 집계된다
+    bad: Object.fromEntries(Object.keys(data.metrics)
+      .filter((k) => k.startsWith(`lk_bad_status{step:${name},code:`))
+      .map((k) => [k.slice(k.lastIndexOf(':') + 1, -1), val(data, k, 'count') || 0])),
   }));
   const lines = steps.map((s) => `${s.name}: 요청 ${s.reqs} / 버림 ${s.dropped} / 실패율 ${s.failed_rate} / p95 ${s.p95} ms`);
   const out = { stdout: `${lines.join('\n')}\n` };

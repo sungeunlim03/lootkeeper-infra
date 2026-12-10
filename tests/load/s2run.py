@@ -218,8 +218,11 @@ def judge_steps(o):
         gen = o["cpu"].get("k6", {}).get(s["name"], {}).get("busy_avg")
         if gen is not None and gen > GEN_BUSY_LIMIT:
             f.append(f"발생기 포화 가능(k6 VM CPU 평균 {gen}%) → 서비스 한계로 해석하지 않음")
-        if (k.get("failed_rate") or 0) > 0.01:
-            f.append(f"오류 {k.get('failed_rate') * 100:.1f}%")
+        fr_ = k.get("failed_rate") or 0
+        if fr_ > 0:
+            n = round(fr_ * (k.get("reqs") or 0))
+            codes = ", ".join(f"{'연결 오류' if c == '0' else c} {v}" for c, v in sorted((k.get("bad") or {}).items()) if v)
+            f.append(f"실패 {n}건({fr_ * 100:.2f}%" + (f": {codes}" if codes else "") + ")")
         flags[s["name"]] = f
     return valid, checks, flags, warn
 
@@ -467,18 +470,24 @@ class S2Ops(faultrun.CloudOps):
             raise Abort(f"k6 중지 확인 실패 (종료 코드 {r.returncode})")
         return "정상 종료"
 
+    def _mask(self, text):
+        """결과 파일에 남길 k6 출력의 IP 가림: lb·k6 는 이름으로, 그 밖의 IPv4 는 <IP>
+        (12/11 redis-fault 2회차 k6 출력의 'read tcp <k6 IP>:포트->…' 에 k6 VM IP 가 그대로 남았다. 그때는 lb IP 만 가렸음)"""
+        text = text.replace(self.lb, "<LB_IP>").replace(self.k6, "<K6_IP>")
+        return re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<IP>", text)
+
     def k6_fetch(self, run_id, tag, out):
         k6 = self.host("k6")
         base = f"lk/load/runs/{run_id}.{tag}"
         launch = float(self._ssh(k6, f"cat ~/{base}.launch").strip())
         txt = self._ssh(k6, f"cat ~/{base}.out", timeout=60)
-        (Path(out) / f"k6_{tag}.out.txt").write_text(txt.replace(self.lb, "<LB_IP>"), encoding="utf-8")
+        (Path(out) / f"k6_{tag}.out.txt").write_text(self._mask(txt), encoding="utf-8")
         r = subprocess.run(["ssh", *self.SSH_OPT, k6, f"cat ~/{base}.summary.json"], capture_output=True, text=True,
                            timeout=120)
         if r.returncode != 0:
             return launch, None
         summ = json.loads(r.stdout)
-        raw = json.dumps(summ.pop("raw", {}), ensure_ascii=False).replace(self.lb, "<LB_IP>")
+        raw = self._mask(json.dumps(summ.pop("raw", {}), ensure_ascii=False))
         (Path(out) / f"k6_{tag}.raw.json").write_text(raw, encoding="utf-8")
         return launch, summ
 
@@ -518,6 +527,18 @@ class S2Ops(faultrun.CloudOps):
         return json.loads(out)["windows"]
 
     # ---- 발송 (여러 묶음, 각자 진행 파일)
+    LB_ALERT = "worker_connections are not enough"
+
+    def lb_conn_alerts(self):
+        """lb Nginx error.log(와 바로 앞 교체본 .1)에 있는 '연결 한도 초과' 줄 수. 시험 전후 차이로만 쓴다 (기기 시계와 무관)
+        12/11 redis-fault 2회차에서 이 경고와 함께 lb 가 500 37건을 직접 돌려줬는데, 단계 앞 5초를 자르는 집계라 표에 안 보였다"""
+        out = self._ssh(self.host("lb"), "sudo bash -c 'shopt -s nullglob; "
+                        f"awk \"/{self.LB_ALERT}/{{n++}} END{{print n+0}}\" /var/log/nginx/error.log /var/log/nginx/error.log.[1]'")
+        try:
+            return int(out.strip())
+        except ValueError:
+            raise Abort(f"lb 경고 줄 수를 읽지 못함: {out.strip()[:80]}")
+
     def send_start_conc(self, run_id, n, rate, prefix, concurrency):
         if not self.k6_ready:
             raise Abort("발송 준비(prepare_sender)가 먼저 필요합니다")
@@ -766,6 +787,7 @@ def run_steps(ops, rec, cfg, run_id, pre):
             cl.samplers.append(role)
         rec.mark("CPU 샘플러 시작 (k6 VM·lb·DB primary, 각자 시계)")
         marks = {r: [ops.marker(r)] for r in ("k6", "lb", "db", "prom")}
+        alerts0 = ops.lb_conn_alerts()
         bg_prefix = f"s2w{random.randint(0, 0xffffff):06x}"
         bg_n = int(round(cfg.bg_rate * total))
         bg = ops.send_start_conc(f"{run_id}-bg", bg_n, cfg.bg_rate, bg_prefix, 20)
@@ -774,6 +796,9 @@ def run_steps(ops, rec, cfg, run_id, pre):
         h = ops.k6_start(run_id, "load", "ids", cfg.rates, cfg.step_sec, cfg.hold_sec, "st", cfg.max_vus)
         t_launch = time.time()
         cl.k6_tags.append("load")
+        # 시작 표시는 실행 직후에 남긴다 (12/10 까지는 Redis 정지·재시작을 기다린 뒤에 찍혀 시각이 늦게 보였다)
+        rates_txt = ", ".join("%g" % s["rate"] for s in steps)
+        rec.mark(f"k6 시작: {rates_txt} RPS, 단계 {cfg.step_sec}초 (+마지막 {cfg.hold_sec}초), 총 {total:.0f}초")
         if cfg.redis_stop:
             at, dur = cfg.redis_stop
             # k6 는 시작 직후 1~2초 준비한다. 경계는 결과에서 앞 5초를 잘라 흡수한다 (Redis 정지·재시작 시각은 타임라인에 남김)
@@ -787,8 +812,6 @@ def run_steps(ops, rec, cfg, run_id, pre):
             ops.redis_ctl("start")
             cl.redis_stopped = False
             rec.mark(f"Redis 다시 켬 확인 (k6 실행 명령 뒤 약 {time.time() - t_launch:.1f}초)")
-        rates_txt = ", ".join("%g" % s["rate"] for s in steps)
-        rec.mark(f"k6 시작: {rates_txt} RPS, 단계 {cfg.step_sec}초 (+마지막 {cfg.hold_sec}초), 총 {total:.0f}초")
         try:
             so, se = h.communicate(timeout=total + 240)
         except subprocess.TimeoutExpired:
@@ -796,6 +819,9 @@ def run_steps(ops, rec, cfg, run_id, pre):
         rc = h.returncode
         cl.k6_tags.remove("load")
         rec.mark(f"k6 종료 (종료 코드 {rc})")
+        alerts1 = ops.lb_conn_alerts()
+        obs["lb_alerts"] = alerts1 - alerts0 if alerts1 >= alerts0 else None     # 줄어들면 로그 교체 → 판정 불가
+        rec.mark("lb 연결 한도 경고(시험 중 늘어난 줄): " + ("판정 불가(로그 교체)" if obs["lb_alerts"] is None else f"{obs['lb_alerts']}줄"))
         launch, summ = ops.k6_fetch(run_id, "load", out)
         if summ is None:
             raise Abort("k6 요약 파일을 받지 못함 (k6_load.out.txt 확인)")
@@ -843,7 +869,12 @@ def report_steps(rec, obs, run_id, scope):
             + (f", Redis 정지 시험 {obs['redis_stop'][0]}초부터 {obs['redis_stop'][1]}초 (타임라인 참고)" if obs.get('redis_stop') else ""),
             f"- 구간 집계는 단계마다 앞 {TRIM_HEAD:g}초·뒤 {TRIM_TAIL:g}초를 자른 값 (k6 값은 단계 전체)",
             "- 시계 차이 추정(이 기기 − k6 VM): " + ", ".join(f"{r} {v['minus_k6_s']:+.3f}초(±{v['error_s']:.3f})"
-                                                     for r, v in obs["clocks"].items()) + " — 구간을 옮기는 데만 씀", ""]
+                                                     for r, v in obs["clocks"].items()) + " — 구간을 옮기는 데만 씀",
+            "- lb 연결 한도 경고(Nginx error.log 'worker_connections are not enough', 시험 전후 줄 수 차이, 자르지 않은 전체 시간): "
+            + ("판정 불가(로그 교체)" if obs.get("lb_alerts") is None else f"{obs['lb_alerts']}줄"), ""]
+    if obs.get("lb_alerts"):
+        body += [f"**주의: 시험 중 lb 가 연결 한도에 닿음 ({obs['lb_alerts']}줄).** 이때 lb 가 요청을 끊거나 500 을 직접 돌려줄 수 있다 "
+                 "(앱까지 가지 않음). 단계 앞뒤를 자른 lb 표에는 안 보일 수 있으니 k6 실패 건수(표시 칸)와 함께 본다.", ""]
     body += step_table(obs["steps"], k6s, obs, flags)
     body += ["", f"## 조회 폭주 중 웹훅 (배경 초당 {obs['bg']['rate']:g}건)", "",
              f"- 결제사(k6 VM) 측정 수신 응답 p95 {obs['bg']['p95_ms_provider']} ms (재시도 포함 모든 요청, 새 TLS 연결 포함)", "",

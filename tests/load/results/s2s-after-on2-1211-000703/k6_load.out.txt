@@ -1,0 +1,6 @@
+time="2026-12-10T15:10:12Z" level=warning msg="Insufficient VUs, reached 300 active VUs and cannot initialize more" executor=constant-arrival-rate scenario=st2_600
+time="2026-12-10T15:10:36Z" level=warning msg="Insufficient VUs, reached 300 active VUs and cannot initialize more" executor=constant-arrival-rate scenario=st3_1000
+st0_100: 요청 6001 / 버림 0 / 실패율 0 / p95 20.409916 ms
+st1_300: 요청 18001 / 버림 0 / 실패율 0 / p95 15.620765 ms
+st2_600: 요청 35231 / 버림 770 / 실패율 0 / p95 525.6433629999999 ms
+st3_1000: 요청 137980 / 버림 42021 / 실패율 0 / p95 785.6820520499999 ms

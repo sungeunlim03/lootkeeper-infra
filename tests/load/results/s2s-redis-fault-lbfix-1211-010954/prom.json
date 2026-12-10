@@ -1,0 +1,104 @@
+{
+  "st0_1000": {
+    "status_p95": 0.06460798901224674,
+    "status_p50": 0.0028885845737483084,
+    "status_requests": 43856.20444444445,
+    "status_results": {
+      "found": 43856,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024504555808656035,
+    "pod_cpu_avg": {
+      "status-api/772v6": 0.495,
+      "receiver/gv8wl": 0.003,
+      "dispatcher/dkz28": 0.016,
+      "dispatcher/9285q": 0.014,
+      "receiver/8s2mg": 0.037,
+      "status-api/sj765": 0.502
+    },
+    "cache": {
+      "hit": 43212,
+      "miss": 645,
+      "error": 0,
+      "skipped": 0,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 860,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 53
+  },
+  "st1_1000": {
+    "status_p95": 0.08845773895796781,
+    "status_p50": 0.009286272800243573,
+    "status_requests": 30750.83555555556,
+    "status_results": {
+      "found": 30751,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.024432339449541284,
+    "pod_cpu_avg": {
+      "status-api/772v6": 0.499,
+      "receiver/gv8wl": 0.004,
+      "dispatcher/dkz28": 0.018,
+      "dispatcher/9285q": 0.014,
+      "receiver/8s2mg": 0.035,
+      "status-api/sj765": 0.5
+    },
+    "cache": {
+      "hit": 0,
+      "miss": 0,
+      "error": 144,
+      "skipped": 30607,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 0,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 53
+  },
+  "st2_1000": {
+    "status_p95": 0.06327014740046467,
+    "status_p50": 0.0027598408626857696,
+    "status_requests": 43622.41555555556,
+    "status_results": {
+      "found": 43622,
+      "not_found": 0,
+      "unavailable": 0
+    },
+    "webhook_p95": 0.02427852348993289,
+    "pod_cpu_avg": {
+      "status-api/772v6": 0.5,
+      "receiver/gv8wl": 0.003,
+      "dispatcher/dkz28": 0.017,
+      "dispatcher/9285q": 0.013,
+      "receiver/8s2mg": 0.037,
+      "status-api/sj765": 0.498
+    },
+    "cache": {
+      "hit": 43007,
+      "miss": 616,
+      "error": 0,
+      "skipped": 0,
+      "off": 0,
+      "bypass": 0
+    },
+    "stale_checks": {
+      "match": 887,
+      "mismatch": 0,
+      "error": 0
+    },
+    "stale_age_p95": null,
+    "range_s": 53
+  }
+}
