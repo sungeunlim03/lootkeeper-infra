@@ -21,6 +21,10 @@ locals {
 resource "cloudstack_instance" "vm" {
   for_each = local.vms
 
+  # 클러스터를 먼저 만든 뒤에 VM 을 만든다. 12/12 destroy→apply 재현 때 둘을 동시에 만들자 컨트롤 VM 배치가 실패했고,
+  # 실패 이벤트에 적힌 컨트롤 노드 주소를 lb VM 이 받아 쓰고 있었다 → 주소 경합 가능성(관리 서버 로그 미확인). 12/3 첫 구축은 클러스터가 먼저였다
+  depends_on = [cloudstack_kubernetes_cluster.main]
+
   name             = "lk-${var.name_prefix}-${each.key}"
   display_name     = "lk-${var.name_prefix}-${each.key}"
   service_offering = each.value.offering

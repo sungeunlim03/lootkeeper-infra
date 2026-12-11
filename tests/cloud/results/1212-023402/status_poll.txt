@@ -1,0 +1,4 @@
+02:34:17 delivered=98 waiting=2
+02:34:18 delivered=99 waiting=1
+02:34:20 delivered=99 waiting=1
+02:34:21 delivered=100 waiting=0

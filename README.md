@@ -104,35 +104,36 @@
 
 사용자 PC(VPN 연결)에서 실행한다. 바꾸는 스크립트는 인자 없이 실행하면 바꿀 내용만 보여 주고(plan), `--apply` 를 붙여야 적용하며, 적용 뒤 자동 판정한다.
 비밀 값은 저장소 밖 `secrets/` 에만 생긴다 (Git 무시 대상). `<관리 출발지>` 는 VM 에서 본 내 PC 주소 (VPN 경유 시 ssh 후 `echo $SSH_CLIENT` 의 첫 값).
+12/12 에 이 순서로 destroy → apply 재현을 했다 (`evidence/12-12_재현_destroy_apply.txt`). 그때 찾은 빠진 단계·순서를 반영한 판이다.
 
 | 순서 | 명령 | 하는 일 |
 |---|---|---|
-| 1 | `terraform -chdir=terraform apply` | 클러스터(control 1 + worker 3)와 VM 5대 (db-1, db-2, lb, k6, cache) |
-| 2 | 콘솔 > 컴퓨트 > 인스턴스에서 `<클러스터 이름>-control` VM 의 IP 확인 → `ssh cloud@<컨트롤 노드 IP> kubectl get nodes -o wide` | 컨트롤 노드 IP 는 provider 로 읽을 수 없다. 워커 IP 확인. VM IP 는 `terraform -chdir=terraform output vm_ips` |
+| 1 | `terraform -chdir=terraform apply` | 클러스터(control 1 + worker 3)를 먼저, 그 뒤 VM 5대 (db-1, db-2, lb, k6, cache). VM 은 `depends_on` 으로 클러스터 뒤에 만든다 (동시에 만들면 컨트롤 VM 주소 경합으로 실패한 적 있음) |
+| 2 | 콘솔 > 컴퓨트 > 인스턴스에서 `<클러스터 이름>-control` VM 의 IP 확인 → `ssh cloud@<컨트롤 노드 IP> 'set -e; sudo ln -s /opt/bin/kubectl /usr/local/bin/kubectl; mkdir -p ~/.kube; chmod 700 ~/.kube; sudo install -m 600 -o cloud -g "$(id -gn)" /etc/kubernetes/admin.conf ~/.kube/config; kubectl get nodes -o wide'` | 컨트롤 노드 IP 는 provider 로 읽을 수 없다. CKS 노드에는 kubectl 이 `/opt/bin` 에만 있고 cloud 사용자 kubeconfig 가 없어서 한 번 준비한다 (관리자 자격 증명, 600, 화면에 출력하지 않음). 워커 IP 확인. VM IP 는 `terraform -chdir=terraform output vm_ips` |
 | 3 | 컨트롤 노드와 VM 5대에 처음 한 번 `ssh -o StrictHostKeyChecking=accept-new <사용자>@<IP> true` | 호스트 키 등록 (스크립트는 BatchMode 라 처음 보는 키에서 멈춘다). 같은 IP 가 예전 키로 남아 있으면 `ssh-keygen -R <IP>` 뒤에 |
-| 4 | `bash config/db/setup-db.sh <DB1> <DB2> "<워커 3대>"` | 동기 복제, 앱 계정·권한, pg_hba(hostssl). **초기 구축 전용** (다시 실행하면 standby 를 새로 복제) |
+| 4 | `bash config/db/setup-db.sh <DB1> <DB2> "<워커 3대>"` | 동기 복제, 앱 계정·권한, pg_hba(hostssl). **초기 구축 전용** (다시 실행하면 standby 를 새로 복제). 마지막 확인은 출력만 하므로 sync·standby t 를 눈으로 확인 |
 | 5 | `bash config/db/add-audit-role.sh <DB1> <DB2> "<워커 3대>" --apply` | 대조 전용 읽기 계정 lk_audit |
 | 6 | `bash config/tls/make-certs.sh <LB> <DB1> <DB2>` | 시험용 CA, lb·db 서버 인증서 (IP 가 이름에 들어가므로 IP 가 바뀌면 `--force` 로 새로. CA 를 새로 만들면 cache 인증서도 `bash config/cache/issue-cert.sh secrets/tls <CACHE> --force`) |
 | 7 | `bash config/db/setup-db-tls.sh certs <DB1> <DB2> --apply` | DB 서버 인증서 교체. 새 연결에서 지문·CA 검증·TLS 버전 확인 |
 | 8 | `bash config/db/setup-db-tls.sh replication <DB1> <DB2> --apply` | 복제가 CA 로 primary 인증서 검증 (verify-full), WAL receiver 재접속 확인 |
 | 9 | `bash config/db/setup-db-tls.sh enforce <DB1> <DB2> --apply` | 우리 pg_hba 규칙을 hostssl 로 (4에서 이미 hostssl 이면 바뀌는 줄 0), 평문 거부·복제 재접속 확인 |
-| 10 | `bash config/fw/setup-ufw.sh <관리 출발지> <DB1> <DB2> <LB> <K6> "<워커 3대>" --apply` | VM 4대 호스트 방화벽, 허용·차단 시험 (cache VM 은 15에서 따로) |
-| 11 | `bash config/lb/setup-lb.sh <LB> "<워커 3대>" --apply` | Nginx 진입점 (443 TLS), 연결 한도(worker_connections 4096, worker_rlimit_nofile 16384), 경로·분산·TLS 판정 |
-| 12 | `bash tests/load/setup-k6.sh --apply` | k6 VM 에 k6 설치(Grafana 공식 apt 저장소, 서명 확인). 같은 버전으로 재현하려면 앞에 `K6_VERSION=<버전>` (12/10 기록: k6 v2.4.0) |
-| 13 | `export CTRL=<컨트롤 노드 IP> IMAGE=ghcr.io/<owner>/lootkeeper@sha256:<digest>` | 이미지는 GitHub Actions 가 빌드 (`.github/workflows/image.yml`), digest 로 고정 |
-| 14 | `bash k8s/deploy.sh prepare` → `bash k8s/deploy.sh pull-test` → `SELFCHECK_REQUIRE=verify-full,hostssl bash k8s/deploy.sh selfcheck` | 네임스페이스, DB 주소, DB CA, 앱별 Secret (`secrets/redis.env` 가 있으면 캐시 주소·비밀번호도) / 워커마다 이미지 pull / Pod 안에서 DB 접속·권한·인증서 검증·평문 거부 |
-| 15 | `CACHE_MODE=on bash k8s/deploy.sh apps` | 앱 배포 (각 Pod 의 `/metrics` 포함). **CACHE_MODE 기본값은 off** 이므로 캐시를 쓰려면 꼭 붙인다. Redis 가 아직 없으면 status-api 는 DB 로 우회해 응답 |
-| 16 | `bash config/cache/setup-redis.sh <관리 출발지> --apply` | cache VM 의 Redis TLS·ACL·캐시 전용 설정·ufw, 허용·차단·권한 시험 (status-api Pod 에서 접속 시험하므로 15 뒤). `secrets/redis.env` 가 없던 처음 구축이면 이 뒤에 14의 prepare 와 15를 한 번 더 |
-| 17 | `bash k8s/deploy.sh shop` | 시연 상점(모의 결제사)과 item-server 접근 제한(NetworkPolicy) |
-| 18 | `bash k8s/deploy.sh resolve-images` | Prometheus·Grafana 이미지를 워커가 받아 digest 확인 → `k8s/approved-images.txt` 에 기록 (처음 한 번, 버전 바꿀 때) |
-| 19 | `bash k8s/deploy.sh monitoring` | Prometheus·Grafana (승인한 digest 고정 이미지). 끝에 수집 대상·기록 규칙 확인 (`bash k8s/deploy.sh rules` 로 따로도 가능) |
-| 20 | `bash config/lb/setup-lb.sh <LB> "<워커 3대>" --apply` | lb 에 `/shop/`·`/grafana/` 경로 추가 (11과 같은 스크립트, 17·19 뒤에 다시 실행) |
-| 21 | `VIA=lb bash tests/cloud/e2e_roundtrip.sh 100` | 정상 흐름 100건 대조 (https, 시험용 CA 로 검증) |
-| 22 | `terraform -chdir=terraform plan -detailed-exitcode` (0 = 차이 없음), `bash config/cache/setup-redis.sh <관리 출발지> status`, `bash config/db/failover.sh status <DB1> <DB2>` | 끝 상태 확인 (읽기만) |
+| 10 | `bash tests/load/setup-k6.sh --apply` | k6 VM 에 k6 설치(Grafana 공식 apt 저장소, 서명 확인). 같은 버전으로 재현하려면 앞에 `K6_VERSION=<버전>` (12/10·12/12 설치: k6 v2.4.0) |
+| 11 | `export CTRL=<컨트롤 노드 IP> IMAGE=ghcr.io/<owner>/lootkeeper@sha256:<digest>` | 이미지는 GitHub Actions 가 빌드 (`.github/workflows/image.yml`), digest 로 고정 |
+| 12 | `bash k8s/deploy.sh prepare` → `bash k8s/deploy.sh pull-test` → `SELFCHECK_REQUIRE=verify-full,hostssl bash k8s/deploy.sh selfcheck` | 네임스페이스, DB 주소, DB CA, 앱별 Secret (`secrets/redis.env` 가 있으면 캐시 주소·비밀번호도) / 워커마다 이미지 pull / Pod 안에서 DB 접속·권한·인증서 검증·평문 거부 |
+| 13 | `CACHE_MODE=on bash k8s/deploy.sh apps` | 앱 배포 (각 Pod 의 `/metrics` 포함). **CACHE_MODE 기본값은 off** 이므로 캐시를 쓰려면 꼭 붙인다. Redis 가 아직 없으면 status-api 는 DB 로 우회해 응답 |
+| 14 | `bash k8s/deploy.sh shop` | 시연 상점(모의 결제사)과 item-server 접근 제한(NetworkPolicy) |
+| 15 | `bash k8s/deploy.sh resolve-images` | Prometheus·Grafana 이미지를 워커가 받아 digest 확인 → `k8s/approved-images.txt` 에 기록 (처음 한 번, 버전 바꿀 때. 이미 기록돼 있으면 건너뜀) |
+| 16 | `bash k8s/deploy.sh monitoring` | Prometheus·Grafana (승인한 digest 고정 이미지). 끝에 수집 대상·기록 규칙 확인 (`bash k8s/deploy.sh rules` 로 따로도 가능) |
+| 17 | `bash config/cache/setup-redis.sh <관리 출발지> --apply` | cache VM 의 Redis TLS·ACL·캐시 전용 설정·ufw, 허용·차단·권한 시험 (status-api Pod 에서 접속 시험하므로 13 뒤). `secrets/redis.env` 가 없던 처음 구축이면 이 뒤에 12의 prepare 와 13을 한 번 더 |
+| 18 | `bash config/fw/setup-ufw.sh <관리 출발지> <DB1> <DB2> <LB> <K6> "<워커 3대>" --apply` | VM 4대 호스트 방화벽, 허용·차단 시험 (receiver Pod 에서 DB 접속 시험하므로 13 뒤. cache VM 은 17에서) |
+| 19 | `bash config/lb/setup-lb.sh <LB> "<워커 3대>" --apply` | Nginx 진입점 (443 TLS), 연결 한도(worker_connections 4096, worker_rlimit_nofile 16384), 판정이 `/status/`·`/shop/`·`/grafana/` 응답과 워커 3대 분산을 보므로 13·14·16 뒤에 한 번 |
+| 20 | `VIA=lb bash tests/cloud/e2e_roundtrip.sh 100` | 정상 흐름 100건 대조 (https, 시험용 CA 로 검증). 통과 시각 = 서비스 준비 완료 |
+| 21 | `terraform -chdir=terraform plan -detailed-exitcode` (0 = 차이 없음), `bash config/cache/setup-redis.sh <관리 출발지> status`, `bash config/db/failover.sh status <DB1> <DB2>` | 끝 상태 확인 (읽기만) |
 
-- 15·17·19 를 다시 실행할 때(이미지 교체, 모니터링 규칙·대시보드 변경 등)는 먼저 `bash k8s/deploy.sh plan` 으로 바뀔 내용(kubectl diff)을 확인한다.
+- 13·14·16 을 다시 실행할 때(이미지 교체, 모니터링 규칙·대시보드 변경 등)는 먼저 `bash k8s/deploy.sh plan` 으로 바뀔 내용(kubectl diff)을 확인한다.
   Prometheus 설정이 바뀌면 Pod 가 새로 떠서 그때까지의 시계열이 사라진다 (저장소 emptyDir)
 - 7 → 8 → 9 순서를 지킨다: 인증서가 바뀐 뒤에 검증을 켜고, 모두 TLS 로 붙은 뒤에 평문을 막아야 접속이 끊기지 않는다.
 - 8·9 는 복제가 다시 붙는 동안 동기 복제 쓰기가 잠시 멈출 수 있다 (스크립트가 대기 시간을 잰다). 접수가 적은 때 실행한다.
 - 새 VM 은 처음 켜질 때 자동 업데이트(unattended-upgrade)가 돌 수 있다. apt 잠금 오류가 나면 끝날 때까지 기다렸다가 같은 단계를 다시 실행한다
+- zsh 에서 명령을 붙여 넣을 때 큰따옴표 안의 `!` 는 이전 명령 불러오기로 해석되어 묶음 전체가 실행되지 않는다 (작은따옴표를 쓴다)
 - 읽기 전용 상태 확인: `bash config/db/setup-db-tls.sh status <DB1> <DB2>`
