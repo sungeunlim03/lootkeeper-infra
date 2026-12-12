@@ -1,0 +1,14 @@
+# [실행 기록 요약본, IP 없음] 12/12 KST  공개·제출 전 시크릿 검사 (gitleaks)
+# 실행: 사용자 PC (macOS, Homebrew 로 설치한 gitleaks 8.30.1). 값은 --redact 로 가림
+# 원본 로그·JSON 보고서는 저장소 밖(_claude_작업용/1212_gitleaks/) 보관
+
+## 1. 전체 커밋 이력 (12/12 20:29, 공개 전)
+명령: gitleaks git --log-opts=--all --redact -v --report-format json --report-path <파일> .
+- 대상: 모든 브랜치·원격 추적 브랜치 (git rev-list --all = 38개, 브랜치 main·origin/main 뿐, 병합 커밋 0)
+- gitleaks 가 검사한 커밋 37개: 나머지 1개(e4631ea, 12/2 "자원 한도 증설 캡처 추가")는 png 그림 하나만 바꾼 커밋이라 글자 변경이 없음 (git show --numstat 으로 확인)
+- 결과: no leaks found (JSON 보고서 빈 목록 [])
+- 참고: 12/4 01:37 저장소가 잠시 Public 으로 바뀌었다가 바로 Private 으로 돌아간 일이 있음(ai-log.md). 그때까지의 이력도 위 검사 범위 안
+
+## 2. 한계
+- gitleaks 는 그림(캡처)의 글자를 읽지 않는다. 캡처는 evidence/ 에 넣을 때마다 IP·계정·키가 보이는지 눈으로 확인했고, IP 가 보이는 원본은 작업 폴더 밖에 따로 보관했다
+- 규칙은 gitleaks 기본 규칙이다. 내부 IP 는 비밀 값 규칙에 걸리지 않으므로 요약본 작성 때 <DB1_IP> 같은 이름으로 따로 가렸다

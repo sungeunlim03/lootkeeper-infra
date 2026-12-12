@@ -1,0 +1,20 @@
+@page { size: A4; margin: 18mm 16mm 18mm 16mm; @bottom-center { content: counter(page); font-size: 9pt; } }
+body { font-family: "Noto Sans CJK KR", "Noto Sans KR", sans-serif; font-size: 10.5pt; line-height: 1.55; color: #111; }
+h1 { font-size: 19pt; margin: 0 0 4pt 0; }
+h2 { font-size: 14pt; margin: 16pt 0 6pt; border-bottom: 1px solid #999; padding-bottom: 2pt; page-break-after: avoid; }
+h3 { font-size: 11.5pt; margin: 11pt 0 4pt; page-break-after: avoid; }
+p { margin: 4pt 0; }
+table { border-collapse: collapse; width: 100%; font-size: 9pt; margin: 5pt 0 8pt; page-break-inside: auto; }
+tr { page-break-inside: avoid; }
+th, td { border: 1px solid #aaa; padding: 2.5pt 4pt; vertical-align: top; }
+th { background: #eee; }
+img { max-width: 100%; max-height: 120mm; display: block; margin: 6pt auto 2pt; page-break-inside: avoid; }
+figure { margin: 0; page-break-inside: avoid; }
+figcaption { display: none; }
+code { font-family: "Noto Sans Mono CJK KR", monospace; font-size: 9pt; background: #f3f3f3; padding: 0 2px; }
+hr { display: none; }
+ul, ol { margin: 3pt 0 5pt 0; padding-left: 18pt; }
+li { margin: 1.5pt 0; }
+p:has(> img) { break-inside: avoid; page-break-inside: avoid; text-align: center; font-size: 9pt; color: #333; margin: 6pt 0 10pt; }
+table { break-inside: avoid; page-break-inside: avoid; }
+.toc td:last-child { text-align: right; width: 3em; }

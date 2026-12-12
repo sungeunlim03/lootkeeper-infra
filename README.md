@@ -1,23 +1,38 @@
-# LootKeeper (가칭) — 장애에 견디는 게임 아이템 지급 중계 서비스
+# LootKeeper (가칭): 장애에 견디는 게임 아이템 지급 중계 서비스
 
 > 인프라 설계 및 구축 2026-2 최종과제 · 개인 과제
 
 결제는 됐는데 아이템 지급 서버가 멈췄을 때, 결제 이벤트를 안전하게 보관하고 복구 후 중복 없이 지급한다.
 
-- 구성도: TODO
-- 주요 수치: TODO (부하·페일오버·SLO·RPO/RTO)
+- 보고서: [docs/REPORT.md](docs/REPORT.md) (PDF: `docs/REPORT.pdf`) · 설계 상세: [docs/02-architecture.md](docs/02-architecture.md)
 - 실행 방법: 아래 [처음부터 구축하는 순서](#처음부터-구축하는-순서)
-- 공개 저장소: TODO (GitHub 주소)
-- 시연 영상: TODO
+- 공개 저장소: https://github.com/sungeunlim03/lootkeeper-infra
+
+![구성도](docs/img/fig1.png)
+
+### 주요 수치 (자세한 조건·회차는 REPORT 5~7장)
+
+| 항목 | 목표 | 측정 (n = 실행 횟수) | 판정 |
+|---|---|---|---|
+| 지급 서버 약 10분 장애 뒤 밀린 지급 소진 (약 1만 800건, 새 유입을 받으며) | 10분 이내 | 34.4초 · 34.6초 (n=2), dead 0 | 달성 |
+| 출시 피크 접수 응답 p95 (lb 기록) | 200ms 이하 | 24ms (n=2) | 달성 |
+| 2xx 받은 결제의 누락·중복·오지급 (결제 ID별 대조) | 0건 | 0건 (S1 5종, S2 11회, 재구축 e2e) | 달성 (실험 조건) |
+| DB primary 장애 → 수동 전환 | - | 승격 +20.1초, 접수 재개 관찰 +32.3초, 장애 전 2xx 225/225 보존 (n=1) | 측정 |
+| 백업 → 임시 VM 복원 RPO · RTO | 5분 · 30분 | 1.055초 (n=1) · 62.1~176.1초 (n=2, VM 생성 포함 여부별) | DB 복원 시험 범위에서 충족 |
+| 상태 조회 처리량 (캐시 도입·오류 처리 개선 후) | 1,000 RPS | 741 · 767 RPS (n=2) | 미달 |
+| 장애 감지 | 1분 이내 | 자동 알림 없음 | 미검증 |
+| destroy → apply 재구축 | - | 2시간 12분 48초 (작업 중단 81분 제외 51분 48초, 수동 복구 포함 n=1) | 측정 |
+| 월 EC2 컴퓨팅 비용 추정 (AWS 서울 온디맨드 환산) | - | USD 265.72 (디스크·전송 제외), 평균 DAU 1명당 약 USD 0.0013 | 가정 |
 
 ## 폴더 구조
 | 폴더 | 내용 |
 |---|---|
 | docs/ | REPORT.md, REPORT.pdf, 요구사항·설계 문서 |
-| terraform/ | 인프라 코드, policy/ 정책 파일 |
-| app/ | 수신 API, 전달 작업자, 아이템 지급 서버(모의), 상태 화면 |
-| config/ | Helm values, 서버 설정 |
-| tests/load/ | k6 부하 테스트, 모의 결제사 |
+| terraform/ | 인프라 코드 (클러스터·VM, 변수·출력 분리). Policy as Code 는 하지 않았고 CI(trivy·tflint·image 검사)로 대신함 |
+| app/ | 수신 API(receiver), 전달 작업자(dispatcher), 상태 조회(status-api), 아이템 지급 서버(모의), 시연 상점(shop) |
+| config/ | 서버 설정 스크립트 (DB 복제·TLS·전환·백업, lb, ufw, Redis, 인증서) |
+| k8s/ | 매니페스트(앱·상점·NetworkPolicy·모니터링), deploy.sh, 점검 Job |
+| tests/ | local(로컬 실패 시험), cloud(장애·복원 진행기와 결과), load(k6·S2 진행기와 결과), ci(CI 검사·결함 주입), demo(장애 명령) |
 | scenarios/ | 시나리오별 기록 (S1, S2) |
 | evidence/ | 캡처 (IP·키·계정 마스킹) |
 | ai-log.md | AI 활용 기록 |
@@ -27,10 +42,11 @@
 | 워크플로 | 언제 | 하는 일 |
 |---|---|---|
 | `image` | main 의 `app/` 변경 | 앱 이미지 빌드(linux/amd64) → GHCR, 배포용 digest 를 실행 요약에 남김 |
-| `iac-check` | `terraform/`·`k8s/`·`app/Dockerfile` 변경 (모든 브랜치) | terraform fmt·validate, tflint, trivy config, image 검사(`tests/ci/check_images.py`). 예외(`.trivyignore.yaml`) 밖 발견이 하나라도 있으면 실패 |
+| `iac-check` | `terraform/`·`k8s/`·`app/Dockerfile`·CI 검사 파일 변경 (모든 브랜치 push, PR) | terraform fmt·validate, tflint, trivy config, image 검사(`tests/ci/check_images.py`), 모니터링 검사(대시보드 규칙 참조, promtool 규칙 문법·단위 시험). 예외(`.trivyignore.yaml`) 밖 발견이 하나라도 있으면 실패 |
 
-- 외부 action 은 커밋 SHA, tflint·trivy 는 버전과 SHA-256 으로 고정한다. 토큰 권한은 읽기만, 비밀 값은 쓰지 않는다
-- 검사가 실제로 실패시키는지는 `bash tests/ci/ci-mutation.sh` 로 확인한다 (결함 1개씩 넣은 브랜치 6개, 끝나면 `--cleanup`)
+- `iac-check`: 외부 action 은 커밋 SHA, tflint·trivy 는 버전과 SHA-256 으로 고정, 토큰 권한은 `contents: read` 만, 저장소 비밀 값을 쓰지 않는다
+- `image`: GHCR 업로드에 `packages: write` 와 실행마다 발급되는 `GITHUB_TOKEN` 을 쓴다. `actions/checkout@v5` 는 태그 고정(SHA 고정은 남은 작업)
+- 검사가 실제로 실패시키는지는 `bash tests/ci/ci-mutation.sh` 로 확인한다 (결함 1개씩 넣은 브랜치 10개 m1~m10, 끝나면 `--cleanup`)
 
 ## 시연 화면
 
@@ -102,16 +118,29 @@
 
 ## 처음부터 구축하는 순서
 
-사용자 PC(VPN 연결)에서 실행한다. 바꾸는 스크립트는 인자 없이 실행하면 바꿀 내용만 보여 주고(plan), `--apply` 를 붙여야 적용하며, 적용 뒤 자동 판정한다.
-비밀 값은 저장소 밖 `secrets/` 에만 생긴다 (Git 무시 대상). `<관리 출발지>` 는 VM 에서 본 내 PC 주소 (VPN 경유 시 ssh 후 `echo $SSH_CLIENT` 의 첫 값).
+사용자 PC(VPN 연결)에서 실행한다. 운영 중에 쓰는 주요 변경 스크립트(DB TLS·전환·백업, ufw, lb, Redis, 감사 계정, k6 설치)는 인자 없이 실행하면 바꿀 내용만 보여 주고(plan), `--apply` 를 붙여야 적용하며, 적용 뒤 자동 판정한다. 예외: `setup-db.sh`(4번)는 초기 구축 전용이라 plan 단계 없이 바로 실행되고 standby 를 새로 복제한다. 클러스터 배포(`deploy.sh`)는 `plan` 단계를 따로 둔다.
+비밀 값은 프로젝트 폴더 안의 `secrets/` 에만 생긴다. `.gitignore` 로 Git 추적과 제출에서 빠진다. `<관리 출발지>` 는 VM 에서 본 내 PC 주소 (VPN 경유 시 ssh 후 `echo $SSH_CLIENT` 의 첫 값).
 12/12 에 이 순서로 destroy → apply 재현을 했다 (`evidence/12-12_재현_destroy_apply.txt`). 그때 찾은 빠진 단계·순서를 반영한 판이다.
+
+### 0. 준비 (처음 한 번)
+
+| 준비 | 내용 |
+|---|---|
+| 도구 | Terraform 1.5 이상(작성자는 1.17.3), OpenSSH, Python 3.9 이상(표준 라이브러리, CI 검사는 PyYAML), bash, git, openssl. CI 와 같은 검사를 로컬에서 하려면 tflint·trivy (없어도 구축은 된다) |
+| zip 으로 받았다면 | 프로젝트 폴더에서 `git init` 을 먼저 한다. 여러 스크립트가 비밀 파일이 Git 에 들어가지 않는지 `git check-ignore` 로 확인하므로, Git 저장소가 아니면 멈춘다 |
+| 접속 | 학교 VPN 연결, Solid Cloud API 키(콘솔 프로필 → 정보) |
+| 변수 | `cp terraform/terraform.tfvars.example terraform/terraform.tfvars` 뒤 API 키·Shared Network ID 등을 자기 값으로 채운다. 이 파일은 Git·제출에서 빠진다 |
+| SSH 키 | `~/.ssh/id_ed25519.pub` (다른 경로면 tfvars 의 `ssh_public_key_path`). VM 에 이 공개 키가 들어간다 |
+| Terraform 확인 | `terraform -chdir=terraform init` → `terraform -chdir=terraform validate` → `terraform -chdir=terraform plan` 으로 만들 자원을 먼저 본다 |
+
+### 1~24. 구축
 
 | 순서 | 명령 | 하는 일 |
 |---|---|---|
 | 1 | `terraform -chdir=terraform apply` | 클러스터(control 1 + worker 3)를 먼저, 그 뒤 VM 5대 (db-1, db-2, lb, k6, cache). VM 은 `depends_on` 으로 클러스터 뒤에 만든다 (동시에 만들면 컨트롤 VM 주소 경합으로 실패한 적 있음) |
 | 2 | 콘솔 > 컴퓨트 > 인스턴스에서 `<클러스터 이름>-control` VM 의 IP 확인 → `ssh cloud@<컨트롤 노드 IP> 'set -e; sudo ln -s /opt/bin/kubectl /usr/local/bin/kubectl; mkdir -p ~/.kube; chmod 700 ~/.kube; sudo install -m 600 -o cloud -g "$(id -gn)" /etc/kubernetes/admin.conf ~/.kube/config; kubectl get nodes -o wide'` | 컨트롤 노드 IP 는 provider 로 읽을 수 없다. CKS 노드에는 kubectl 이 `/opt/bin` 에만 있고 cloud 사용자 kubeconfig 가 없어서 한 번 준비한다 (관리자 자격 증명, 600, 화면에 출력하지 않음). 워커 IP 확인. VM IP 는 `terraform -chdir=terraform output vm_ips` |
 | 3 | 컨트롤 노드와 VM 5대에 처음 한 번 `ssh -o StrictHostKeyChecking=accept-new <사용자>@<IP> true` | 호스트 키 등록 (스크립트는 BatchMode 라 처음 보는 키에서 멈춘다). 같은 IP 가 예전 키로 남아 있으면 `ssh-keygen -R <IP>` 뒤에 |
-| 4 | `bash config/db/setup-db.sh <DB1> <DB2> "<워커 3대>"` | 동기 복제, 앱 계정·권한, pg_hba(hostssl). **초기 구축 전용** (다시 실행하면 standby 를 새로 복제). 마지막 확인은 출력만 하므로 sync·standby t 를 눈으로 확인 |
+| 4 | `bash config/db/setup-db.sh <DB1> <DB2> "<워커 3대>"` | 동기 복제, 앱 계정·권한, pg_hba(hostssl). 초기 구축 전용 (다시 실행하면 standby 를 새로 복제). 마지막 확인은 출력만 하므로 sync·standby t 를 눈으로 확인 |
 | 5 | `bash config/db/add-audit-role.sh <DB1> <DB2> "<워커 3대>" --apply` | 대조 전용 읽기 계정 lk_audit |
 | 6 | `bash config/tls/make-certs.sh <LB> <DB1> <DB2>` | 시험용 CA, lb·db 서버 인증서 (IP 가 이름에 들어가므로 IP 가 바뀌면 `--force` 로 새로. CA 를 새로 만들면 cache 인증서도 `bash config/cache/issue-cert.sh secrets/tls <CACHE> --force`) |
 | 7 | `bash config/db/setup-db-tls.sh certs <DB1> <DB2> --apply` | DB 서버 인증서 교체. 새 연결에서 지문·CA 검증·TLS 버전 확인 |
@@ -120,7 +149,7 @@
 | 10 | `bash tests/load/setup-k6.sh --apply` | k6 VM 에 k6 설치(Grafana 공식 apt 저장소, 서명 확인). 같은 버전으로 재현하려면 앞에 `K6_VERSION=<버전>` (12/10·12/12 설치: k6 v2.4.0) |
 | 11 | `export CTRL=<컨트롤 노드 IP> IMAGE=ghcr.io/<owner>/lootkeeper@sha256:<digest>` | 이미지는 GitHub Actions 가 빌드 (`.github/workflows/image.yml`), digest 로 고정 |
 | 12 | `bash k8s/deploy.sh prepare` → `bash k8s/deploy.sh pull-test` → `SELFCHECK_REQUIRE=verify-full,hostssl bash k8s/deploy.sh selfcheck` | 네임스페이스, DB 주소, DB CA, 앱별 Secret (`secrets/redis.env` 가 있으면 캐시 주소·비밀번호도) / 워커마다 이미지 pull / Pod 안에서 DB 접속·권한·인증서 검증·평문 거부 |
-| 13 | `CACHE_MODE=on bash k8s/deploy.sh apps` | 앱 배포 (각 Pod 의 `/metrics` 포함). **CACHE_MODE 기본값은 off** 이므로 캐시를 쓰려면 꼭 붙인다. Redis 가 아직 없으면 status-api 는 DB 로 우회해 응답 |
+| 13 | `CACHE_MODE=on bash k8s/deploy.sh apps` | 앱 배포 (각 Pod 의 `/metrics` 포함). CACHE_MODE 기본값은 off 이므로 캐시를 쓰려면 꼭 붙인다. Redis 가 아직 없으면 status-api 는 DB 로 우회해 응답 |
 | 14 | `bash k8s/deploy.sh shop` | 시연 상점(모의 결제사)과 item-server 접근 제한(NetworkPolicy) |
 | 15 | `bash k8s/deploy.sh resolve-images` | Prometheus·Grafana 이미지를 워커가 받아 digest 확인 → `k8s/approved-images.txt` 에 기록 (처음 한 번, 버전 바꿀 때. 이미 기록돼 있으면 건너뜀) |
 | 16 | `bash k8s/deploy.sh monitoring` | Prometheus·Grafana (승인한 digest 고정 이미지). 끝에 수집 대상·기록 규칙 확인 (`bash k8s/deploy.sh rules` 로 따로도 가능) |

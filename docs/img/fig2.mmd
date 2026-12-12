@@ -1,0 +1,19 @@
+sequenceDiagram
+    participant P as 모의 결제사
+    participant R as receiver
+    participant D as PostgreSQL
+    participant W as dispatcher
+    participant I as item-server
+    P->>R: POST /webhooks (HMAC 서명)
+    R->>D: INSERT ON CONFLICT(event_id)
+    D-->>R: COMMIT (standby 기록 뒤)
+    R-->>P: 200
+    Note over P,R: 2xx 전 실패(401·409 제외)는<br/>결제사가 자기 기록으로 재시도
+    W->>D: 짧은 트랜잭션: 확보 (in_flight, 새 토큰, 임대 30초)
+    W->>I: POST /grants (event_id, 사용자, 상품, 수량)
+    alt 200 (지급 또는 이미 지급)
+        W->>D: delivered (WHERE lease_owner = 내 토큰)
+    else 실패·시간 초과 5초
+        W->>D: pending + 다음 시도 (백오프 1·2·4…60초)
+    end
+    Note over W,I: 응답이 사라져 재전송해도<br/>grants(event_id) 중복 차단

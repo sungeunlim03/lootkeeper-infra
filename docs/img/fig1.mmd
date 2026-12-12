@@ -1,0 +1,43 @@
+flowchart TB
+    subgraph EXT["외부 · 학교 VPN"]
+        PAY["모의 결제사<br/>(k6 VM, Small)<br/>발송 기록·2xx까지 재시도"]
+        USER["게이머 브라우저"]
+        OPS["운영자 브라우저"]
+    end
+    LB["lb VM · Nginx (Small)<br/>443 TLS 1.2·1.3<br/>워커 3대 NodePort 분산<br/>연결 실패 시 다음 노드"]
+    subgraph K8S["CKS 클러스터 · control 1 + worker 3 (Medium)"]
+        subgraph NS1["ns lootkeeper"]
+            RCV["receiver ×2<br/>서명 검증 → 커밋 후 2xx"]
+            DSP["dispatcher ×2<br/>임대 + 소유 토큰"]
+            STA["status-api ×2<br/>상태 조회"]
+        end
+        subgraph NS2["ns game"]
+            ITM["item-server ×2<br/>중복 확인 + 지급 한 트랜잭션<br/>NetworkPolicy"]
+        end
+        SHOP["shop ×1<br/>시연 상점"]
+        subgraph MONNS["ns monitoring"]
+            GRA["Grafana<br/>(로그인)"]
+            PROM["Prometheus<br/>앱 지표 5초 수집<br/>(밖에 열지 않음)"]
+        end
+    end
+    CACHE[("cache VM (Small)<br/>Redis 7 · TLS · ACL<br/>디스크 영속화 안 함")]
+    DB1[("db-1 VM (Medium)<br/>PostgreSQL 16 primary")]
+    DB2[("db-2 VM (Medium)<br/>standby")]
+    PAY -->|"POST /webhooks"| LB
+    USER -->|"GET /status, /shop"| LB
+    OPS -->|"/grafana/"| LB
+    LB -->|"NodePort (평문)"| RCV
+    LB --> STA
+    LB --> SHOP
+    LB --> GRA
+    GRA --> PROM
+    SHOP -.->|"구매 웹훅 (lb https 경유)"| LB
+    SHOP -->|"지급 상태"| STA
+    SHOP -->|"인벤토리 조회"| ITM
+    RCV -->|"INSERT·COMMIT (TLS)"| DB1
+    DSP -->|"짧은 트랜잭션"| DB1
+    DSP -->|"POST /grants"| ITM
+    ITM -->|"gamedb (TLS)"| DB1
+    STA -->|"cache-aside"| CACHE
+    STA -->|"미스·Redis 장애 시"| DB1
+    DB1 -.->|"동기 스트리밍 복제 (TLS)"| DB2

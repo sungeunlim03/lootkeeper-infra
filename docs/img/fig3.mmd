@@ -1,0 +1,26 @@
+flowchart TB
+    subgraph CI["① GitHub Actions (push 때 자동)"]
+        direction LR
+        C1["iac-check: fmt · validate · tflint<br/>trivy · image 고정 · 규칙 시험"]
+        C2["image: 앱 이미지 → GHCR<br/>(태그 = 커밋, digest 기록)"]
+    end
+    subgraph TF["② Terraform (사람이 plan 확인 → apply)"]
+        direction LR
+        T1["CKS 클러스터"] --> T2["VM 5대 (depends_on)"]
+    end
+    subgraph CFG["③ 서버 설정 스크립트"]
+        direction LR
+        S1["kubectl 준비"] --> S2["setup-db<br/>(초기 구축 전용)"] --> S3["감사 계정 · DB TLS"] --> S4["k6 설치"]
+    end
+    subgraph DEP["④ 클러스터 배포 (deploy.sh)"]
+        direction LR
+        D1["prepare · pull-test<br/>selfcheck"] --> D2["apps<br/>(digest 고정)"] --> D3["shop · monitoring"]
+    end
+    subgraph EDGE["⑤ 주변 VM"]
+        direction LR
+        E1["setup-redis"] --> E2["setup-ufw"] --> E3["setup-lb"]
+    end
+    V["⑥ e2e 100건 대조 → terraform plan No changes"]
+    C1 -.->|"통과한 코드"| TF
+    C2 -.->|"digest"| DEP
+    TF --> CFG --> DEP --> EDGE --> V
