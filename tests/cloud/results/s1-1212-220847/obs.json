@@ -1,0 +1,184 @@
+{
+  "mode": "s1",
+  "user": "demo1212c",
+  "expect": 3,
+  "hold": 60.0,
+  "pre": {
+    "queue": {
+      "counts": {
+        "pending": 0,
+        "in_flight": 0,
+        "delivered": 104,
+        "dead": 0
+      },
+      "oldest_waiting_seconds": 0.0
+    },
+    "inventory": {},
+    "ledger": [],
+    "item_ready": 2,
+    "retry_total": 18.0
+  },
+  "t_start": 1797080959.330307,
+  "fault_output": "[13:09:22Z / 22:09:22 KST] item-server 중단 확인 (replicas 0, Pod 0개)\n",
+  "t_fault": 1797080962.108889,
+  "q_fault": {
+    "counts": {
+      "pending": 0,
+      "in_flight": 0,
+      "delivered": 104,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 0.0
+  },
+  "ledger": [
+    {
+      "event_id": "shop_d31bd5f62f154e169b50",
+      "game_id": "game-a",
+      "user_id": "demo1212c",
+      "item_id": "old_compass",
+      "qty": 1,
+      "acked": true,
+      "fatal": false,
+      "attempts": 1,
+      "last_error": null,
+      "created_at": 1797080973.669,
+      "acked_at": 1797080973.718
+    },
+    {
+      "event_id": "shop_9778ebf01ba6429d8689",
+      "game_id": "game-a",
+      "user_id": "demo1212c",
+      "item_id": "green_cloak",
+      "qty": 1,
+      "acked": true,
+      "fatal": false,
+      "attempts": 1,
+      "last_error": null,
+      "created_at": 1797080977.522,
+      "acked_at": 1797080977.556
+    },
+    {
+      "event_id": "shop_4676317f1198469ab5ba",
+      "game_id": "game-a",
+      "user_id": "demo1212c",
+      "item_id": "potion_hp",
+      "qty": 1,
+      "acked": true,
+      "fatal": false,
+      "attempts": 1,
+      "last_error": null,
+      "created_at": 1797080981.46,
+      "acked_at": 1797080981.488
+    }
+  ],
+  "status_during": {
+    "shop_d31bd5f62f154e169b50": {
+      "event_id": "shop_d31bd5f62f154e169b50",
+      "status": "pending",
+      "message": "결제 확인 · 지급 대기 중",
+      "attempts": 5,
+      "received_at": "2026-12-12T13:09:33.702661+00:00",
+      "delivered_at": null
+    },
+    "shop_9778ebf01ba6429d8689": {
+      "event_id": "shop_9778ebf01ba6429d8689",
+      "status": "pending",
+      "message": "결제 확인 · 지급 대기 중",
+      "attempts": 5,
+      "received_at": "2026-12-12T13:09:37.544767+00:00",
+      "delivered_at": null
+    },
+    "shop_4676317f1198469ab5ba": {
+      "event_id": "shop_4676317f1198469ab5ba",
+      "status": "pending",
+      "message": "결제 확인 · 지급 대기 중",
+      "attempts": 5,
+      "received_at": "2026-12-12T13:09:41.481166+00:00",
+      "delivered_at": null
+    }
+  },
+  "q_pre": {
+    "counts": {
+      "pending": 3,
+      "in_flight": 0,
+      "delivered": 104,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 86.294005
+  },
+  "retry_pre": 39.0,
+  "ready_pre": 0,
+  "recover_output": "[13:11:01Z / 22:11:01 KST] item-server 복구 시작 (replicas 2)\nWaiting for deployment \"item-server\" rollout to finish: 0 of 2 updated replicas are available...\nWaiting for deployment \"item-server\" rollout to finish: 1 of 2 updated replicas are available...\ndeployment \"item-server\" successfully rolled out\n[13:11:10Z / 22:11:10 KST] item-server Ready 확인\n",
+  "t_recover": 1797081070.032091,
+  "status_final": {
+    "shop_d31bd5f62f154e169b50": {
+      "event_id": "shop_d31bd5f62f154e169b50",
+      "status": "delivered",
+      "message": "지급 완료",
+      "attempts": 9,
+      "received_at": "2026-12-12T13:09:33.702661+00:00",
+      "delivered_at": "2026-12-12T13:11:50.593167+00:00"
+    },
+    "shop_9778ebf01ba6429d8689": {
+      "event_id": "shop_9778ebf01ba6429d8689",
+      "status": "delivered",
+      "message": "지급 완료",
+      "attempts": 9,
+      "received_at": "2026-12-12T13:09:37.544767+00:00",
+      "delivered_at": "2026-12-12T13:11:58.331121+00:00"
+    },
+    "shop_4676317f1198469ab5ba": {
+      "event_id": "shop_4676317f1198469ab5ba",
+      "status": "delivered",
+      "message": "지급 완료",
+      "attempts": 8,
+      "received_at": "2026-12-12T13:09:41.481166+00:00",
+      "delivered_at": "2026-12-12T13:11:19.787894+00:00"
+    }
+  },
+  "drained": true,
+  "t_drained": 1797081122.6539772,
+  "q_end": {
+    "counts": {
+      "pending": 0,
+      "in_flight": 0,
+      "delivered": 107,
+      "dead": 0
+    },
+    "oldest_waiting_seconds": 0.0
+  },
+  "reconcile_rc": 0,
+  "reconcile": {
+    "ledger_events": 3,
+    "acked_by_receiver": 3,
+    "not_acked": 0,
+    "stored_events": 3,
+    "acked_but_missing_in_events": [],
+    "event_field_mismatch": [],
+    "delivered": 3,
+    "not_delivered": [],
+    "granted": 3,
+    "acked_but_not_granted": [],
+    "grant_field_mismatch": [],
+    "status_counts": {
+      "delivered": 3
+    },
+    "max_attempts": 9,
+    "events_with_retries": 3,
+    "inventory_mismatch": [],
+    "ok": true,
+    "expectation": {
+      "target": 3,
+      "counts": {
+        "ledger_events": 3,
+        "acked_by_receiver": 3,
+        "stored_events": 3,
+        "delivered": 3,
+        "granted": 3
+      },
+      "mismatch": {},
+      "ok": true
+    }
+  },
+  "t_end": 1797081179.919358
+}

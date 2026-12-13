@@ -5,6 +5,7 @@
 결제는 됐는데 아이템 지급 서버가 멈췄을 때, 결제 이벤트를 안전하게 보관하고 복구 후 중복 없이 지급한다.
 
 - 보고서: [docs/REPORT.md](docs/REPORT.md) (PDF: `docs/REPORT.pdf`) · 설계 상세: [docs/02-architecture.md](docs/02-architecture.md)
+- 시연 영상: [evidence/12-12_시연영상.mp4](evidence/12-12_시연영상.mp4) (4분, 소리 없음. 구성도 → 정상 구매 → S1 지급 서버 장애 실시간 시연 → S2·그 밖의 검증 결과)
 - 실행 방법: 아래 [처음부터 구축하는 순서](#처음부터-구축하는-순서)
 - 공개 저장소: https://github.com/sungeunlim03/lootkeeper-infra
 
@@ -34,7 +35,7 @@
 | k8s/ | 매니페스트(앱·상점·NetworkPolicy·모니터링), deploy.sh, 점검 Job |
 | tests/ | local(로컬 실패 시험), cloud(장애·복원 진행기와 결과), load(k6·S2 진행기와 결과), ci(CI 검사·결함 주입), demo(장애 명령) |
 | scenarios/ | 시나리오별 기록 (S1, S2) |
-| evidence/ | 캡처 (IP·키·계정 마스킹) |
+| evidence/ | 캡처·요약본·시연 영상 (IP·키·계정 마스킹) |
 | ai-log.md | AI 활용 기록 |
 | THIRD_PARTY.md | 오픈소스 이름·버전·라이선스·출처 |
 
